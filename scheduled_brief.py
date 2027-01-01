@@ -46,9 +46,10 @@ def briefing(news, market, label, now, watches=()):
 
 def deliver(news, telegram, chats, market, label, now, bridge=None):
     # Validate all recipients before sending. Never poll or consume bot updates.
-    for chat in sorted(chats):
-        if telegram.call("getChat", chat_id=chat).get("type") != "private":
-            raise RuntimeError("Recipient is not a verified private chat.")
+    if not bridge:
+        for chat in sorted(chats):
+            if telegram.call("getChat", chat_id=chat).get("type") != "private":
+                raise RuntimeError("Recipient is not a verified private chat.")
     preferences = bridge.profiles(chats) if bridge else {}
     # Same fetched snapshot for each profile; News caches the public feed collection.
     failed = skipped = cache_failed = healthy = 0
@@ -68,7 +69,14 @@ def deliver(news, telegram, chats, market, label, now, bridge=None):
             skipped += 1
             continue
         try:
-            telegram.send(chat, message)
+            if bridge:
+                if not bridge.notify(chat,message):
+                    skipped += 1
+            else:
+                telegram.send(chat,message)
+        except BridgeError as exc:
+            print(str(exc))
+            failed += 1
         except Exception:
             failed += 1
     print(f"Feeds responding: {healthy}/{total}. Private deliveries: {len(chats)-failed-skipped}/{len(chats)}. Paused: {skipped}. Cache failures: {cache_failed}.")

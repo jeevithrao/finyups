@@ -43,11 +43,16 @@ async function profile(env,chat) {
   const p=await env.DB.prepare("SELECT market,budget,paused FROM profiles WHERE chat=?").bind(chat).first();
   return p||{market:null,budget:900,paused:0};
 }
-async function telegram(env,chat,text,fetcher=fetch) {
+async function telegramCall(env,method,params,fetcher=fetch) {
   if(!/^\d+:[A-Za-z0-9_-]+$/.test(env.TELEGRAM_BOT_TOKEN||"")) throw Error("Telegram unavailable");
+  const r=await fetcher("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(params),signal:AbortSignal.timeout(10000)});
+  const payload=await r.json();
+  if(!r.ok||!payload.ok) throw Error("Telegram unavailable");
+  return payload.result;
+}
+async function telegram(env,chat,text,fetcher=fetch) {
   // A single plain-text message, no parse mode; avoids partial report duplicates.
-  const r=await fetcher("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/sendMessage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:chat,text:text.slice(0,3900),link_preview_options:{is_disabled:true}}),signal:AbortSignal.timeout(10000)});
-  if(!r.ok||!(await r.json()).ok) throw Error("Telegram unavailable");
+  await telegramCall(env,"sendMessage",{chat_id:chat,text:text.slice(0,3900),link_preview_options:{is_disabled:true}},fetcher);
 }
 async function marketData(env,endpoint,params,fetcher=fetch) {
   if(!env.TWELVEDATA_API_KEY) throw Error("Market key not configured");
@@ -159,7 +164,7 @@ async function command(env,chat,text,fetcher=fetch) {
   }
   return "This command is not migrated to the cloud yet. /help lists available commands. The full local app remains available.";
 }
-async function bridge(request,env,path) {
+async function bridge(request,env,path,fetcher=fetch) {
   // A dedicated header avoids intermediaries that handle Authorization specially.
   // Retain the legacy bearer header for older clients during rollout.
   const custom=request.headers.get("X-FinYups-Bridge-Secret");
@@ -183,13 +188,26 @@ async function bridge(request,env,path) {
     await run(env,"INSERT INTO briefings(chat,body,updated_at) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",String(data.chat),data.body,new Date().toISOString());
     return response("OK");
   }
+  if(path==="/bridge/v1/notify"&&request.method==="POST"){
+    const data=await body(request),chat=String(data.chat);
+    if(!ids.has(chat)||typeof data.body!=="string"||!data.body||data.body.length>3900)return response("Invalid",400);
+    const pref=await profile(env,chat);
+    if(pref.paused)return json({delivered:false,paused:true});
+    // Confirm private recipient before delivering, never use the request to choose an arbitrary chat.
+    try{
+      const recipient=await telegramCall(env,"getChat",{chat_id:chat},fetcher);
+      if(recipient?.type!=="private")return response("Private recipient verification failed",400);
+      await telegram(env,chat,data.body,fetcher);
+      return json({delivered:true,paused:false});
+    }catch{return response("Telegram delivery unsuccessful or unconfirmed",502);}
+  }
   return response("Not found",404);
 }
 async function handler(request,env,fetcher=fetch){
   const path=new URL(request.url).pathname;
   if(path==="/health"&&request.method==="GET")return response("FinYups cloud beta");
   try{
-    if(path.startsWith("/internal/")||path.startsWith("/bridge/v1/"))return await bridge(request,env,path);
+    if(path.startsWith("/internal/")||path.startsWith("/bridge/v1/"))return await bridge(request,env,path,fetcher);
     if(path!=="/telegram"||request.method!=="POST")return response("Not found",404);
     if(!sameSecret(request.headers.get("X-Telegram-Bot-Api-Secret-Token"),env.TELEGRAM_WEBHOOK_SECRET))return response("Forbidden",403);
     const update=await body(request);const msg=update?.message,chat=String(msg?.chat?.id??"");

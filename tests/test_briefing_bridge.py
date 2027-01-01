@@ -16,13 +16,15 @@ class BridgeTests(unittest.TestCase):
     def test_allowlist_and_pause(self):
         bridge=Bridge("https://a.b.workers.dev","a"*40)
         payload={"chats":["5","7"],"profiles":[{"chat":"5","market":"india","paused":1}],"watches":[{"chat":"7","term":"bond"}]}
-        with patch.object(bridge,"request",return_value=payload):
+        with patch.object(bridge,"request",return_value=payload), patch.object(bridge,"notify",return_value=True) as notify:
             self.assertTrue(bridge.profiles({5,7})[5]["paused"])
             with self.assertRaises(ValueError): bridge.profiles({5})
             bot=FakeTelegram()
             with patch("builtins.print"):
                 self.assertEqual(deliver(FakeNews(),bot,{5,7},"global","manual",NOW,bridge),0)
-            self.assertEqual([x[0] for x in bot.sent],[7])
+            self.assertEqual(bot.sent,[])
+            self.assertEqual(notify.call_count,1)
+            self.assertEqual(notify.call_args.args[0],7)
 
     def test_diagnostics_no_secret_leak(self):
         opener=Mock()
@@ -60,3 +62,11 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaisesRegex(BridgeError,"received a header"):bridge.profiles({5})
             run.return_value=CompletedProcess([],6,b'',b'stderr sensitive')
             with self.assertRaisesRegex(BridgeError,"DNS resolution failure"):bridge.profiles({5})
+
+    def test_notification_result_requires_confirmation(self):
+        bridge=Bridge("https://a.b.workers.dev","a"*40)
+        for result, expected in [({"delivered":True,"paused":False},True),({"delivered":False,"paused":True},False)]:
+            with patch.object(bridge,"request",return_value=result):
+                self.assertEqual(bridge.notify(5,"message"),expected)
+        with patch.object(bridge,"request",return_value={}):
+            with self.assertRaises(BridgeError):bridge.notify(5,"message")

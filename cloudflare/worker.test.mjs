@@ -66,3 +66,20 @@ test("new bridge header, piped-secret whitespace, legacy compatibility and auth 
   assert.equal(rejected.status,403);assert.equal(rejected.headers.get("X-FinYups-Bridge-Result"),"rejected");
   assert.equal((await handler(new Request("https://fixture.workers.dev/internal/settings",{headers:{Authorization:"Bearer "+bridge}}),env)).status,200);
 });
+
+test("bridge sends only verified private notifications, respects pause",async()=>{
+  const env=testEnv(), sent=[];
+  const f=async(url,init)=>{
+    const params=JSON.parse(init.body);
+    if(String(url).endsWith("/getChat"))return Response.json({ok:true,result:{type:"private"}});
+    sent.push(params);return Response.json({ok:true,result:{message_id:10}});
+  };
+  const notify=(chat)=>new Request("https://fixture.workers.dev/bridge/v1/notify",{method:"POST",headers:{"X-FinYups-Bridge-Secret":bridge},body:JSON.stringify({chat,body:"Cloud briefing"})});
+  assert.equal((await handler(notify("456"),env,f)).status,400);
+  const res=await handler(notify("123"),env,f);
+  assert.deepEqual(await res.json(),{delivered:true,paused:false});
+  assert.equal(sent.length,1);
+  await env.DB.prepare("INSERT INTO profiles(chat,paused) VALUES(?,1)").bind("123").run();
+  assert.deepEqual(await (await handler(notify("123"),env,f)).json(),{delivered:false,paused:true});
+  assert.equal(sent.length,1);
+});
