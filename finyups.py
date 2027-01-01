@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from research import Research, ResearchError
 from income import Income, COMMANDS as INCOME_COMMANDS, DEFAULT_BUDGET, budget_value
 from portfolio import Tracker, init_tracking, COMMANDS as TRACK_COMMANDS, matches
+from forecast import Forecasts, format_prediction, init_forecasts
 
 UTC = dt.timezone.utc
 MARKETS = ("global", "india", "us", "uk", "europe", "japan", "hongkong", "singapore", "canada")
@@ -149,6 +150,7 @@ class Store:
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
         """)
         init_tracking(self.db)
+        init_forecasts(self.db)
 
     def register(self, chat, market="global"):
         with self.db:
@@ -288,6 +290,7 @@ Start here:
 /budget — set a monthly scenario budget
 /portfolio real — manually recorded holdings (optional)
 /follow <topic> — opt into relevant headline alerts
+/forecast <listing> 7 — experimental forecast with recorded outcomes
 /help — all available commands
 Research needs configured market-data access; general news and manual ledger entries do not. No orders are placed."""
 HELP = """FinYups — financial intelligence
@@ -302,6 +305,11 @@ HELP = """FinYups — financial intelligence
 /compare <listing, listing> — same-window price comparison
 /compareinr <listing, listing> — compare in INR
 /filings <US ticker> — SEC annual financial facts
+/forecast <listing> 7|30 — experimental price forecast
+/forecasts — recorded predictions and errors
+/evaluate — check due forecast outcomes and renew enabled tracks
+/forecasttrack <forecast ID> — opt into recurring forecasts
+/forecaststop <forecast ID> — stop recurrence
 /bond <price face coupon% years frequency> — yield calculator
 /budget [INR] — inspect or set monthly scenario budget
 /dividends <listing> — distribution history and reported yield
@@ -349,6 +357,8 @@ def make_brief(store, news, chat, now, label="manual", query=None, slot=None, tr
     if label!="search":
         snapshot=tracker.brief_summary(chat,now)
         if snapshot: text+="\n"+snapshot
+        counts=store.db.execute("SELECT count(*),count(actual),sum(evaluated IS NULL) FROM predictions WHERE chat=?",(chat,)).fetchone()
+        if counts[0]:text+=f"\nForecast lab (experimental): {counts[1]} scored, {counts[2] or 0} pending. /forecasts to inspect actual errors."
     return text, selected
 
 def handle(store, news, chat, message, now, research=None, income=None, tracker=None):
@@ -377,6 +387,33 @@ def handle(store, news, chat, message, now, research=None, income=None, tracker=
     if command in ("/search", "/research", "/compare", "/compareinr", "/filings", "/bond"):
         try:
             return (research or Research()).handle(command[1:], arg, store.user(chat)["market"], now)
+        except ResearchError as exc:
+            return str(exc)
+    if command in ("/forecast","/forecasts","/evaluate","/forecasttrack","/forecaststop"):
+        try:
+            engine=Forecasts(store.db,(research or Research()).provider)
+            if command=="/forecast":
+                parts=arg.split()
+                if len(parts)!=2:raise ResearchError("Usage: /forecast TICKER@EXCHANGE 7|30")
+                return format_prediction(engine.issue(chat,parts[0],parts[1],store.user(chat)["market"],now))
+            if command in ("/forecasttrack","/forecaststop"):
+                if not arg.isdigit():raise ResearchError("Enter a recorded forecast ID from /forecasts.")
+                if command=="/forecasttrack":engine.track(chat,int(arg));return "Recurring forecast enabled. The worker checks completed outcomes and renews eligible forecasts."
+                engine.stop(chat,int(arg));return "Recurring forecast stopped. Existing pending outcomes can still be evaluated."
+            if command=="/evaluate":
+                result=engine.advance(chat,now,store.user(chat)["market"])
+                return (f"Checked {result['checked']} due forecasts; scored {result['scored']}, "
+                        f"unavailable {result['unavailable']}, provider errors {result['provider_errors']}, renewed {result['renewed']}, renewal errors {result['renewal_errors']}. "
+                        "Remaining outcomes stay pending. Use /forecasts.")
+            result=engine.overview(chat)
+            if not result["rows"]:return "No forecasts yet. Search a listing, then use /forecast TICKER@EXCHANGE 7."
+            lines=["FinYups | Experimental forecast journal",str(result["counts"]),f"Recurring tracks: {len(result['tracks'])}/5."]
+            if result["mae"] is not None:
+                lines.append(f"Mean absolute error: {result['mae']:.2%}; no-change baseline: {result['baseline_mae']:.2%}. Mixed horizons; windows may overlap.")
+            for row in result["rows"][:5]:
+                lines.append(f"#{row['id']} {row['ref']} {row['horizon']}d • predicted {row['predicted']:+.2%} • {row['status']}"+
+                             (f" • actual {row['actual']:+.2%}" if row["actual"] is not None else ""))
+            return "\n".join(lines)
         except ResearchError as exc:
             return str(exc)
     if command == "/budget":
@@ -455,6 +492,7 @@ def run(store, news, telegram, chats, zone):
     research = Research()
     income = Income(research)
     tracker = Tracker(store.db,research)
+    forecasts=Forecasts(store.db,research.provider)
     last_news_check=last_price_check=-3600.0
     while True:
         now = dt.datetime.now(zone)
@@ -474,7 +512,14 @@ def run(store, news, telegram, chats, zone):
             prices=tick-last_price_check>=3600
             monitor_once(store,news,telegram,tracker,chats,now,prices)
             last_news_check=tick
-            if prices: last_price_check=tick
+            if prices:
+                last_price_check=tick
+                for chat in chats:
+                    if store.user(chat)["paused"]:continue
+                    try:
+                        forecasts.advance(chat,now,store.user(chat)["market"],limit=3)
+                    except Exception:
+                        LOG.warning("Forecast evaluation deferred; will retry.")
         try:
             updates = telegram.call("getUpdates", offset=store.offset(), timeout=20, allowed_updates=["message"])
             for update in updates:

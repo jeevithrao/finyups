@@ -16,6 +16,7 @@ from finyups import Store, News, MARKETS, rank, handle
 from research import Research, ResearchError, UTC, supported_prices, price_report, compare_windows, convert_inr
 from income import Income, COMMANDS as INCOME_COMMANDS, scenario, budget_value
 from portfolio import Tracker, COMMANDS as TRACK_COMMANDS, book_value, money, qtyfmt
+from forecast import Forecasts
 
 ROOT=Path(__file__).resolve().parent
 WEB=ROOT/"web"
@@ -80,9 +81,12 @@ class Dashboard:
             report=self.research.handle("research",ref,market,now)
         return {"asset":asdict(asset)|{"ref":asset.ref},"series":point_list(series.points),"report":report,
                 "asof":series.points[-1][0].isoformat(),"basis":series.basis,"stale":(end-series.points[-1][0]).days>7}
-    def compare_data(self,refs,market,now,inr=False):
+    def compare_data(self,refs,market,now,inr=False,months=12,benchmark=None):
+        if type(months) is not int or months not in (1,3,6,12,36,60):raise ResearchError("Choose a supported comparison period.")
         if not isinstance(refs,list) or not 2<=len(refs)<=4 or any(not isinstance(x,str) or not x.strip() or len(x)>120 for x in refs):
             raise ResearchError("Choose two to four exact listing references.")
+        if benchmark is not None and (type(benchmark) is not int or not 0<=benchmark<len(refs)):
+            raise ResearchError("Choose a benchmark from the included listings.")
         provider=self.research.provider; end=end_date(now)
         assets=[provider.resolve(x.strip(),market) for x in refs]
         if len({a.ref.upper() for a in assets})!=len(assets): raise ResearchError("Choose distinct listings.")
@@ -95,15 +99,19 @@ class Dashboard:
                     c=s.instrument.currency
                     if c not in fx: fx[c]=provider.fx(c,end)
                     series[i]=convert_inr(s,fx[c])
-        start,finish,results=compare_windows(series,requested_end=end)
+        start,finish,results=compare_windows(series,months=months,requested_end=end)
         output=[]
         for asset,s,m in zip(assets,series,results):
             points=[(d,v) for d,v in s.points if start<=d<=finish]
             base=points[0][1]
             output.append({"name":asset.name,"ref":asset.ref,"currency":"INR" if inr else asset.currency,
                            "points":point_list([(d,100*v/base) for d,v in points]),"metrics":m})
-        return {"start":start.isoformat(),"end":finish.isoformat(),"inr":inr,"series":output,
-                "basis":"Price returns, dividends and fees excluded. Indexed to 100 at the same opening date."}
+        if benchmark is not None:
+            reference=output[benchmark]
+            for item in output:
+                item["excess_return"]=item["metrics"]["return"]-reference["metrics"]["return"] if item["currency"]==reference["currency"] else None
+        return {"start":start.isoformat(),"end":finish.isoformat(),"inr":inr,"series":output,"benchmark":output[benchmark]["ref"] if benchmark is not None else None,
+                "months":months,"basis":"Price returns, dividends and fees excluded. Indexed to 100 at the same opening date."}
     def portfolio_data(self,tracker,now,book):
         book=book_value(book)
         snap=tracker.snapshot(self.chat,book,now)
@@ -136,7 +144,18 @@ class Dashboard:
                 if path=="/api/news": return self.news_data(store,tracker,now,str(payload.get("topic",""))[:120])
                 if path=="/api/search": return self.search(str(payload.get("query","")),market)
                 if path=="/api/research": return self.research_data(str(payload.get("ref","")),market,now)
-                if path=="/api/compare": return self.compare_data(payload.get("refs"),market,now,payload.get("inr") is True)
+                if path=="/api/compare": return self.compare_data(payload.get("refs"),market,now,payload.get("inr") is True,payload.get("months",12),payload.get("benchmark"))
+                if path in ("/api/forecasts","/api/forecast","/api/evaluate","/api/forecasttrack","/api/forecaststop"):
+                    engine=Forecasts(store.db,self.research.provider)
+                    if path=="/api/forecast":
+                        row=engine.issue(self.chat,payload.get("ref"),payload.get("horizon"),market,now)
+                        return {"forecast":row,"journal":engine.overview(self.chat)}
+                    if path=="/api/forecasttrack":
+                        engine.track(self.chat,payload.get("id"));return engine.overview(self.chat)
+                    if path=="/api/forecaststop":
+                        engine.stop(self.chat,payload.get("id"));return engine.overview(self.chat)
+                    if path=="/api/evaluate":return {"result":engine.advance(self.chat,now,market),"journal":engine.overview(self.chat)}
+                    return engine.overview(self.chat)
                 if path=="/api/portfolio": return self.portfolio_data(tracker,now,str(payload.get("book","real")))
                 if path=="/api/income":
                     monthly=budget_value(payload.get("monthly",store.budget(self.chat)))
@@ -160,7 +179,7 @@ class Dashboard:
 
 def handler_for(app):
     class Handler(BaseHTTPRequestHandler):
-        server_version="FinYupsLocal/0.5"
+        server_version="FinYupsLocal/0.6"
         def log_message(self,format,*args):
             # Paths/arguments may reveal portfolio details; don't log them.
             pass
@@ -215,7 +234,7 @@ def handler_for(app):
         def do_POST(self):
             if not self.host_ok() or not self.authorized(): return
             path=urlsplit(self.path).path
-            if path not in ("/api/news","/api/search","/api/research","/api/compare","/api/portfolio","/api/income","/api/action"):
+            if path not in ("/api/news","/api/search","/api/research","/api/compare","/api/portfolio","/api/income","/api/action","/api/forecasts","/api/forecast","/api/evaluate","/api/forecasttrack","/api/forecaststop"):
                 self.response({"error":"Not found."},404);return
             try:
                 n=int(self.headers.get("Content-Length","0"))

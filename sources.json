@@ -1,6 +1,44 @@
 [
-  {"name":"ET BFSI","market":"india","url":"https://bfsi.economictimes.indiatimes.com/rss/lateststories","weight":2},
-  {"name":"Federal Reserve","market":"us","url":"https://www.federalreserve.gov/feeds/press_monetary.xml","weight":3},
-  {"name":"BBC Business","market":"global","url":"https://feeds.bbci.co.uk/news/business/rss.xml","weight":2},
-  {"name":"SEC","market":"us","url":"https://www.sec.gov/news/pressreleases.rss","weight":2}
+  {
+    "name": "ET BFSI",
+    "market": "india",
+    "url": "https://bfsi.economictimes.indiatimes.com/rss/lateststories",
+    "weight": 2
+  },
+  {
+    "name": "Federal Reserve",
+    "market": "us",
+    "url": "https://www.federalreserve.gov/feeds/press_monetary.xml",
+    "weight": 3
+  },
+  {
+    "name": "BBC Business",
+    "market": "global",
+    "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+    "weight": 2
+  },
+  {
+    "name": "SEC",
+    "market": "us",
+    "url": "https://www.sec.gov/news/pressreleases.rss",
+    "weight": 2
+  },
+  {
+    "name": "European Central Bank",
+    "market": "europe",
+    "url": "https://www.ecb.europa.eu/rss/press.html",
+    "weight": 3
+  },
+  {
+    "name": "Bank of Japan",
+    "market": "japan",
+    "url": "https://www.boj.or.jp/en/rss/whatsnew.xml",
+    "weight": 2
+  },
+  {
+    "name": "Bank of Canada",
+    "market": "canada",
+    "url": "https://www.bankofcanada.ca/content_type/press-releases/feed/",
+    "weight": 3
+  }
 ]

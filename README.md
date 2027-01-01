@@ -1,5 +1,5 @@
 # FinYups
-Private financial intelligence bot — Phase 5 local dashboard and guided onboarding (v0.5).
+Private financial intelligence bot — Phase 6 experimental adaptive forecasts and broader research (v0.6).
 
 ## What works
 - Morning (08:00), evening (18:00) and Sunday weekly (19:00) briefings in Asia/Kolkata, including weekends, while the bot process runs.
@@ -21,7 +21,8 @@ Open **http://127.0.0.1:8765** in your browser and choose **Getting started**. I
 
 - **Overview:** general news and a first-run checklist, whether or not you own investments.
 - **Research:** search exact exchange listings, inspect price history, fundamentals when available, or explore the clearly labelled synthetic example.
-- **Compare:** comparable periods, shared dates and local-currency or INR comparisons.
+- **Compare:** 1, 3, 6, 12, 36 or 60-month shared-date price comparisons, local currencies or INR conversion, optional explicit benchmark.
+- **Forecast lab:** experimental 7/30 calendar-day price forecasts, immutable original candidate estimates, measured actual errors and opt-in recurrence.
 - **Income:** explore hypothetical contributions, income targets, distribution records, broker cost estimates and a manual bond calculator.
 - **Portfolio:** separate manual real and simulated paper ledgers; no orders are sent to brokers.
 - **News & alerts:** general briefings, follow topics, watch terms, and daily-close price thresholds; the Telegram worker must be running to deliver scheduled messages.
@@ -87,8 +88,11 @@ Initial sources are configured in sources.json. Source catalog references:
 - https://www.federalreserve.gov/feeds/feeds.htm
 - https://support.bbc.co.uk/platform/feeds/UkNews.htm
 - https://www.sec.gov/about/rss-feeds
+- https://www.ecb.europa.eu/home/html/rss.en.html
+- https://www.boj.or.jp/en/tips.htm
+- https://www.bankofcanada.ca/rss-feeds/
 
-Feeds are best-effort; a failed or empty source is reported. The bot uses supplied headlines and links, not full article scraping. Review each provider's applicable feed/use restrictions before public or commercial redistribution. Current coverage is concentrated in India, US and global business; market preferences for other regions are available but not comprehensive regional data coverage. No live quotes; research uses an optional separately configured provider.
+Feeds are best-effort; a failed or empty source is reported. The bot uses supplied headlines and links, not full article scraping. Review each provider's applicable feed/use restrictions before public or commercial redistribution. Current coverage includes India, US, global business and official central-bank RSS feeds for Europe, Japan and Canada. Other regions remain limited; a market preference does not imply comprehensive coverage. No live quotes; research uses an optional separately configured provider.
 
 A five-minute process-local cache avoids repeating feed requests. General briefings use at most 48-hour-old headlines; weekly review uses up to seven days. Already sent headlines are suppressed in daily scheduled messages for seven days. Daily briefings are attempted within a 90-minute grace window. Delivery is saved after Telegram acknowledges the message; a crash in that interval may cause duplicate delivery. If a process is offline past the grace window, the missed slot is not replayed. Timezone is configurable deployment-wide.
 
@@ -192,6 +196,31 @@ BBB is a hypothetical listing for the manual paper example. AAPL example is a hy
 - /follow creates an opt-in whole-keyword/phrase filter. Headline checks roughly every 15 minutes while running, at most three follow-up notifications (headlines) daily per chat; stories already delivered are suppressed. /followups [topic] displays recent matching collected headlines. Delivered headline metadata is archived for up to 30 days. Potential earlier related stories are suggested by title-token overlap; this is not a verified event, entity or causal link.
 - /alert creates one-shot threshold conditions (above/below inclusively) on eligible daily closes dated on or after alert creation. Price checks roughly hourly, limited to eight active rules per chat; dependent on provider credentials, quotas and latest completed daily data. No intraday stream or guaranteed time of delivery. /pause stops scheduled briefings and alerts; /resume re-enables them. Price notifications are marked fired after successful send; crash between sending and persistence can still duplicate outgoing notifications.
 - Sequential polling, data delays and source failures can delay updates. Do not depend on this system for time-critical market orders or price protection.
+
+## Phase 6: Forecast lab (experimental)
+
+Use the dashboard's Forecast lab, or in Telegram:
+
+```
+/search Apple
+/forecast AAPL@XNGS 7
+/forecasts
+/forecasttrack 1
+/evaluate
+/forecaststop 1
+```
+
+Replace the listing and forecast ID with your own result. Forecasts are not recommendations or a profit strategy. No model uses your brokerage credentials, sends trades, or assumes that forecast accuracy means profitability. The optional Twelve Data key and adequate daily history are required. Stocks and supported exchange-listed instrument types only; no individual bond, dividend, earnings, news or macroeconomic forecasting yet.
+
+- Choose 7 or 30 **calendar days** from the latest eligible completed close. Store the origin, issuance UTC timestamp, target, currency, model version, candidate predictions and diagnostics before the target. Close may be earlier than the issuance date because of conservative market-session handling. This is an anchor-to-target return, not a tradable return from the issuance moment.
+- On evaluation, use the first available provider close at or after the target date (maximum 7 calendar days later). Compute realized return from the origin and outcome closes in the same later split-adjusted snapshot to avoid treating a split as a loss. Historical prices may be revised by the provider. If missing, remain pending until later valid history confirms the window is missing; then mark unavailable, not zero. Original predictions are never overwritten by the application. Outcomes are recorded once; subsequent provider corrections are not retroactively rescored.
+- Models: no-change (0%), trailing 20/60 completed-observation log drift scaled by calendar duration, capped at ±0.5 log return. Price-only, local currency, excluding dividends, FX, taxes and fees. Minimum 120 valid closes, last 60 intervals within 120 days, and recent origin (within 5 days of conservative cutoff).
+- Historical evaluation uses disjoint chronological windows (shared boundary close allowed) with no future observations as model inputs. First 70% of windows are selection; remaining 30% validation. Require at least 20 selection and 8 validation windows, and at least 5% lower MAE than no-change on each. If neither candidate qualifies, use no-change. With at least 5 matching, disjoint prospective outcomes, use their candidate shadow errors for ranking and require the same 5% improvement prospectively. Up to 30 most recent disjoint prospective outcomes are considered. This is adaptive **model selection**, not neural-network retraining. Historical validation is not independent of evolving price snapshots or repeated model selection; prospective performance is reported separately and cannot prove future predictive accuracy.
+- Display historical validation absolute-error 80th percentile (at least eight windows) as an illustrative residual scale, not a calibrated prediction interval or loss bound. Aggregate journal MAE and exact-sign direction accuracy are descriptive; may pool horizons and overlapping observations. No attribution of errors to news or causal events.
+- The opt-in Auto-renew control or /forecasttrack enables up to five per profile, waiting until matching pending forecasts settle/unavailable; /forecaststop stops renewal but keeps existing records. The Telegram worker checks due profiles roughly hourly (three due predictions and two renewals per scan, no automatic trading); paused profiles are skipped. On the standalone dashboard, use Check outcomes to advance manually in batches of five due predictions and two renewals. Keep the worker running for automatic evaluation/renewal; this release has no external hosted scheduler. Source and API outages may delay outcomes, and a stop may not interrupt a request already in progress.
+- Phase 6 expands the dashboard comparison window and permits a selected benchmark with return differences in percentage points; comparisons of different currencies with no INR conversion suppress excess return.
+- ECB, Bank of Japan and Bank of Canada feed URLs are linked from their official RSS directories; live availability is best-effort. No broader exchange data entitlements are implied.
+- Evaluation methodology reference: https://otexts.com/fpp3/tscv.html
 
 ## Next phases
 See ROADMAP.md. Persistent hosted deployment, comprehensive market data, complete global income screening, total-return series, individual bond lookup, full broker/tax cost coverage, portfolio import, full cashflow analytics and verified event clustering are still planned.

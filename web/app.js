@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const token=document.querySelector('meta[name="finyups-session"]').content;
 const marketNames={global:"Global",india:"India",us:"United States",uk:"United Kingdom",europe:"Europe",japan:"Japan",hongkong:"Hong Kong",singapore:"Singapore",canada:"Canada"};
-const pageNames={overview:"Overview",research:"Research",compare:"Compare",income:"Income",portfolio:"Portfolio",news:"News & alerts",guide:"Getting started",settings:"Settings"};
+const pageNames={overview:"Overview",research:"Research",forecast:"Forecast lab",compare:"Compare",income:"Income",portfolio:"Portfolio",news:"News & alerts",guide:"Getting started",settings:"Settings"};
 const colors=["#317c60","#bf8b39","#5270a0","#a66075"];
 let state=null,page="overview",book="real",researchSeries=[],researchCurrency="",researchDemo=false,range=12,portfolioSerial=0,newsSerial=0;
 const charts=new Map();
@@ -43,7 +43,7 @@ function showPage(name,writeHash=true){
   if(!pageNames[name])name="overview";page=name;
   document.querySelectorAll(".page").forEach(p=>{const on=p.id==="page-"+name;p.hidden=!on;p.classList.toggle("active-page",on);});
   document.querySelectorAll(".nav").forEach(b=>{const on=b.dataset.page===name;b.classList.toggle("active",on);if(on)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});text("breadcrumb",pageNames[name]);if(writeHash&&location.hash!=="#"+name)history.replaceState(null,"","#"+name);
-  if(name==="news")loadNews("all-news","news-feed-status");if(name==="portfolio")loadPortfolio();if(name==="income"&&!charts.has("income-chart"))calculateIncome();if(name==="overview"&&!$("home-news").dataset.loaded)loadNews("home-news","home-feed-status");
+  if(name==="forecast")loadForecasts();if(name==="news")loadNews("all-news","news-feed-status");if(name==="portfolio")loadPortfolio();if(name==="income"&&!charts.has("income-chart"))calculateIncome();if(name==="overview"&&!$("home-news").dataset.loaded)loadNews("home-news","home-feed-status");
   requestAnimationFrame(()=>{for(const [id,c] of charts)renderChart(id,c);});window.scrollTo({top:0,behavior:"instant"});
 }
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
@@ -67,9 +67,43 @@ document.querySelectorAll("[data-range]").forEach(b=>b.addEventListener("click",
 function drawResearch(){let points=researchSeries;if(points.length){const last=new Date(points.at(-1)[0]+"T00:00:00Z");const start=new Date(last);start.setUTCMonth(start.getUTCMonth()-range);points=points.filter(([d])=>new Date(d+"T00:00:00Z")>=start);const info=$("research-chart-info");info.replaceChildren(node("span",researchDemo?"Synthetic example price":"Latest displayed daily close"),node("strong",number(points.at(-1)[1])+" "+researchCurrency));}else{$("research-chart-info").replaceChildren(node("span","Daily closing prices"),node("strong","—"));}
   setChart("research-chart",points.length?[{name:researchDemo?"Synthetic example":researchCurrency,points}]:[],{unit:researchCurrency,tooltip:"research-tooltip",empty:"Choose a listing or example to view price history.",note:researchDemo?"Synthetic data, not an investment.":"Split-adjusted price history. Dividends excluded."});
 }
-function showCompare(data,demo=false){const s=data.series;text("compare-caption",(demo?"SYNTHETIC EXAMPLE · ":"")+data.start+" → "+data.end+" · "+(data.inr?"INR converted":"Local-currency price returns"));const legend=$("compare-legend");legend.replaceChildren();s.forEach((a,i)=>legend.append(node("span",a.ref+" ("+a.currency+")","key color"+i)));setChart("compare-chart",s.map(a=>({name:a.ref,points:a.points})),{unit:"indexed",tooltip:"compare-tooltip",note:demo?"Synthetic illustrative series only.":"Shared-date price index; excludes distributions, fees and taxes."});
- const body=$("compare-table");body.replaceChildren();for(const a of s){const m=a.metrics,row=node("tr");row.append(node("td",a.ref),node("td",percent(m.return),m.return>=0?"positive":"negative"),node("td",percent(m.volatility)),node("td",percent(m.drawdown)),node("td",String(m.count)));body.append(row);}}
-bindForm("compare-form",async v=>{text("compare-caption","Retrieving shared-date price history…");const refs=[v.first,v.second,v.third,v.fourth].filter(x=>x&&x.trim());try{showCompare(await api("compare",{refs,inr:!!v.inr}));}catch(e){text("compare-caption",e.message);empty("compare-legend");empty("compare-table");$("compare-table").append(tableEmpty(e.message,5));setChart("compare-chart",[],{empty:"No validated comparison available.",tooltip:"compare-tooltip"});}} );
+function showCompare(data,demo=false){const s=data.series;text("compare-caption",(demo?"SYNTHETIC EXAMPLE · ":"")+data.start+" → "+data.end+" · "+(data.inr?"INR converted":"Local-currency price returns")+(data.benchmark?" · Benchmark: "+data.benchmark:""));const legend=$("compare-legend");legend.replaceChildren();s.forEach((a,i)=>legend.append(node("span",a.ref+" ("+a.currency+")","key color"+i)));setChart("compare-chart",s.map(a=>({name:a.ref,points:a.points})),{unit:"indexed",tooltip:"compare-tooltip",note:demo?"Synthetic illustrative series only.":"Shared-date price index; excludes distributions, fees and taxes."});
+ const body=$("compare-table");body.replaceChildren();for(const a of s){const m=a.metrics,row=node("tr");row.append(node("td",a.ref),node("td",percent(m.return),m.return>=0?"positive":"negative"),node("td",percent(m.volatility)),node("td",percent(m.drawdown)),node("td",String(m.count)),node("td",a.excess_return==null?"—":(a.excess_return*100).toFixed(2)+" pp"));body.append(row);}}
+bindForm("compare-form",async v=>{text("compare-caption","Retrieving shared-date price history…");const refs=[v.first,v.second,v.third,v.fourth].filter(x=>x&&x.trim());try{showCompare(await api("compare",{refs,inr:!!v.inr,months:Number(v.months),benchmark:v.benchmark===""?null:Number(v.benchmark)}));}catch(e){text("compare-caption",e.message);empty("compare-legend");empty("compare-table");$("compare-table").append(tableEmpty(e.message,6));setChart("compare-chart",[],{empty:"No validated comparison available.",tooltip:"compare-tooltip"});}} );
+
+function absPercent(value){return value===null||value===undefined?"—":(value*100).toFixed(2)+"%";}
+function showForecastJournal(data){
+  text("forecast-count",(data.counts.scored||0)+" / "+(data.counts.pending||0));
+  text("forecast-unavailable",(data.counts.unavailable||0)+" unavailable outcomes");
+  text("forecast-mae",absPercent(data.mae));text("forecast-baseline",absPercent(data.baseline_mae));
+  const body=$("forecast-table");body.replaceChildren();
+  if(!data.rows.length)body.append(tableEmpty("No forecasts recorded yet. Search for a listing and record a forecast.",7));
+  for(const r of data.rows){
+    const tr=node("tr"),listing=node("td"),dates=node("td");
+    listing.append(node("strong",r.ref),node("small","#"+r.id+" · "+r.model.replaceAll("_"," ")));
+    dates.append(node("span",r.origin),node("small","Target "+r.target),node("small","Recorded "+r.created.slice(0,10)+" UTC"));
+    const status=node("td",r.status);if(r.actual_date)status.append(node("small","Close "+r.actual_date));if(r.unavailable)status.append(node("small",r.unavailable));
+    const recurring=data.tracks.some(t=>t.ref===r.ref&&t.currency===r.currency&&t.horizon===r.horizon);
+    const track=node("td"),btn=node("button",recurring?"Stop renewal":"Auto-renew","btn small outline");
+    buttonAction(btn,async()=>{showForecastJournal(await api(recurring?"forecaststop":"forecasttrack",{id:r.id}));text("forecast-status",recurring?"Recurring forecast stopped; pending outcomes remain in journal.":"Recurring forecast enabled. Check outcomes to advance it, or keep the linked Telegram worker running.");});
+    track.append(btn);tr.append(listing,dates,node("td",percent(r.predicted)),node("td",percent(r.actual)),node("td",absPercent(r.error)),status,track);body.append(tr);
+  }
+}
+async function loadForecasts(){try{showForecastJournal(await api("forecasts",{}));}catch(e){text("forecast-status",e.message);}}
+function showForecast(r){
+  const d=r.diagnostics,model=r.model.replaceAll("_"," ");
+  text("forecast-result",["Recorded #"+r.id+" · "+r.ref+" ("+r.currency+")","Anchor close: "+number(r.origin_price)+" on "+r.origin,
+    "Target: first close on/after "+r.target+" (within 7 days)","Estimated price return: "+percent(r.predicted)+" · Model: "+model,
+    "Historical validation windows: "+d.validation_windows+" · Disjoint prospective outcomes used: "+d.live_windows,
+    "Validation MAE: "+absPercent(d.validation_mae[r.model])+" · zero-change MAE: "+absPercent(d.validation_mae.no_change),
+    "Historical residual scale: "+(d.residual_radius===null?"not enough data":"±"+absPercent(d.residual_radius))+" (not a confidence interval)",
+    d.selection,"Source: Twelve Data daily split-adjusted closes. Experimental estimate, not advice."].join("\n"));
+}
+bindForm("forecast-form",async v=>{const data=await api("forecast",{ref:v.ref,horizon:Number(v.horizon)});showForecast(data.forecast);showForecastJournal(data.journal);text("forecast-status","Forecast recorded. Check outcomes when the target date has passed.");},"forecast-result");
+buttonAction($("forecast-evaluate"),async()=>{const data=await api("evaluate",{});showForecastJournal(data.journal);const r=data.result;text("forecast-status","Checked "+r.checked+" · scored "+r.scored+" · unavailable "+r.unavailable+" · provider errors "+r.provider_errors+" · renewed "+r.renewed+" · renewal errors "+r.renewal_errors+". Due forecasts are checked in small batches.");});
+buttonAction($("forecast-refresh"),loadForecasts);
+$("research-forecast").addEventListener("click",()=>{$("forecast-form").elements.ref.value=$("research-form").elements.ref.value;showPage("forecast");});
+
 function demoMetrics(points){let peak=points[0][1],drawdown=0,returns=[];for(let i=1;i<points.length;i++){peak=Math.max(peak,points[i][1]);drawdown=Math.min(drawdown,points[i][1]/peak-1);returns.push(points[i][1]/points[i-1][1]-1);}let mean=returns.reduce((a,b)=>a+b,0)/returns.length;let vol=Math.sqrt(returns.reduce((a,b)=>a+(b-mean)**2,0)/(returns.length-1))*Math.sqrt(252);return {return:points.at(-1)[1]/points[0][1]-1,drawdown,volatility:vol,count:points.length};}
 $("demo-compare").addEventListener("click",()=>{let raw=[sampleSeries("Example A",0),sampleSeries("Example B",12)].map(s=>{const points=s.points.slice(-250);return {name:s.name,ref:s.name,currency:"example units",points:points.map(([d,v])=>[d,100*v/points[0][1]]),metrics:demoMetrics(points)};});showCompare({series:raw,start:raw[0].points[0][0],end:raw[0].points.at(-1)[0],inr:false},true);});
 async function calculateIncome(){const v=formValues($("income-form"));try{const data=await api("income",{monthly:+v.monthly,yield:+v.yield,years:+v.years,reinvest:!!v.reinvest});text("income-monthly",inr(data.result.monthly_equivalent));text("income-contributed",inr(data.result.contributed));text("income-capital",inr(data.result.balance));text("income-cash",inr(data.result.cash));setChart("income-chart",[{name:"Reinvest",points:data.timeline.map(r=>["Year "+r.year,r.reinvest])},{name:"Cash mode",points:data.timeline.map(r=>["Year "+r.year,r.cash])}],{unit:"INR",note:"Illustrative scenario only."});}catch(e){text("income-monthly","Unavailable");toast(e.message,true);}}

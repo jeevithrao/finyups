@@ -55,6 +55,20 @@ class DashboardTests(unittest.TestCase):
         cmp=self.app.dispatch("/api/compare",{"refs":[A.ref,B.ref],"inr":True})
         self.assertEqual(cmp["series"][0]["points"][0][1],100)
         self.assertEqual(cmp["series"][0]["currency"],"INR")
+    def test_forecast_and_benchmark(self):
+        response=self.app.dispatch("/api/forecast",{"ref":A.ref,"horizon":7})
+        self.assertEqual(response["forecast"]["status"],"pending")
+        self.assertEqual(self.app.dispatch("/api/forecasts")["counts"],{"pending":1})
+        self.assertEqual(self.app.dispatch("/api/evaluate")["result"]["checked"],0)
+        fid=response["forecast"]["id"]
+        self.assertEqual(len(self.app.dispatch("/api/forecasttrack",{"id":fid})["tracks"]),1)
+        self.assertEqual(self.app.dispatch("/api/forecaststop",{"id":fid})["tracks"],[])
+        comparison=self.app.dispatch("/api/compare",{"refs":[A.ref,B.ref],"months":3,"benchmark":1})
+        self.assertEqual(comparison["benchmark"],B.ref)
+        self.assertIsNone(comparison["series"][0]["excess_return"])
+        comparison=self.app.dispatch("/api/compare",{"refs":[A.ref,B.ref],"months":3,"benchmark":1,"inr":True})
+        self.assertAlmostEqual(comparison["series"][0]["excess_return"],0)
+        self.assertEqual(comparison["months"],3)
     def test_income_and_manual_book(self):
         r=self.app.dispatch("/api/income",{"monthly":900,"yield":6,"years":5,"reinvest":True})
         self.assertEqual(r["result"]["contributed"],54000)

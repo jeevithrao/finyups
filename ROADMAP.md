@@ -37,5 +37,9 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Optional explicit linking to an allowlisted Telegram profile; standalone local profile otherwise. Shared SQLite and analysis engines; no browser API credentials.
 - Remaining: production authentication, hosted scheduler, remote access, broker import/sync, comprehensive market data, richer reports and broader accessibility/usability testing.
 
+## Phase 6 — adaptive forecasting and research breadth (initial implementation)
+- Implemented: experimental 7/30 calendar-day price-return forecasting, historical chronology-based evaluation, no-change benchmark, shadow candidate estimates recorded before outcomes, outcome reconciliation and error journal, prospective model-selection gate, opt-in recurring forecasts, local dashboard and Telegram support, multi-period research comparison with explicit benchmark, additional official central-bank news sources.
+- Remaining: validated cross-provider market data and broader regional coverage; comprehensive fundamentals and bond lookup; peer discovery using verified industry data; full income opportunity screening; stronger event ranking and source diversity; comprehensive out-of-sample/live model validation, richer features and model experiments; hosted scheduler and production authentication. No promised predictive edge or profitability.
+
 ## Acceptance gates
 Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.
