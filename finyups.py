@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from research import Research, ResearchError
 
 UTC = dt.timezone.utc
 MARKETS = ("global", "india", "us", "uk", "europe", "japan", "hongkong", "singapore", "canada")
@@ -245,7 +246,20 @@ class Telegram:
             raise RuntimeError(f"Telegram {method} failed") from None
 
     def send(self, chat, message):
-        self.call("sendMessage", chat_id=chat, text=message, link_preview_options={"is_disabled": True})
+        # Split by line to preserve complete report sections and source URLs.
+        chunks, current = [], ""
+        for line in message.splitlines():
+            # Conservative bound for Telegram UTF-16 length even with emoji.
+            for i in range(0, max(1,len(line)), 1800):
+                piece = line[i:i+1800]
+                if len(current)+len(piece)+1 > 1800:
+                    chunks.append(current)
+                    current = ""
+                current += ("\n" if current else "") + piece
+        if current:
+            chunks.append(current)
+        for chunk in chunks:
+            self.call("sendMessage", chat_id=chat, text=chunk, link_preview_options={"is_disabled": True})
 
 HELP = """FinYups — financial news
 /brief — latest general briefing
@@ -254,11 +268,17 @@ HELP = """FinYups — financial news
 /unwatch <term> — remove keyword
 /watchlist — list tracked keywords
 /news <keyword> — search recent collected headlines
+/search <name or ticker> — find exact listings
+/research <ticker@exchange> — price history and risk
+/compare <listing, listing> — same-window price comparison
+/compareinr <listing, listing> — compare in INR
+/filings <US ticker> — SEC annual financial facts
+/bond <price face coupon% years frequency> — yield calculator
 /settings — show preferences
 /pause — pause scheduled updates
 /resume — resume scheduled updates
 Updates: 08:00, 18:00 daily; Sunday weekly at 19:00 (configured timezone).
-Market coverage depends on configured feeds. Full asset research and portfolios are planned, not yet available."""
+Research uses configured market/SEC providers; portfolios are not yet available."""
 
 def make_brief(store, news, chat, now, label="manual", query=None, slot=None):
     user = store.user(chat)
@@ -270,7 +290,7 @@ def make_brief(store, news, chat, now, label="manual", query=None, slot=None):
                     hours, query)
     return render(selected, failed, now, user["market"], label, len(news.sources), watches), selected
 
-def handle(store, news, chat, message, now):
+def handle(store, news, chat, message, now, research=None):
     command, _, arg = message.strip().partition(" ")
     command = command.split("@")[0].lower()
     arg = arg.strip()
@@ -293,6 +313,11 @@ def handle(store, news, chat, message, now):
         if not normalize(arg):
             return "Usage: /news company or topic"
         return make_brief(store, news, chat, now, "search", arg)[0]
+    if command in ("/search", "/research", "/compare", "/compareinr", "/filings", "/bond"):
+        try:
+            return (research or Research()).handle(command[1:], arg, store.user(chat)["market"], now)
+        except ResearchError as exc:
+            return str(exc)
     if command in ("/pause", "/resume"):
         store.pause(chat, command == "/pause")
         return "Scheduled updates " + ("paused." if command == "/pause" else "enabled.")
@@ -305,6 +330,7 @@ def run(store, news, telegram, chats, zone):
     for chat in chats:
         store.register(chat, os.getenv("FINYUPS_MARKET", "global"))
     offset = store.offset()
+    research = Research()
     while True:
         now = dt.datetime.now(zone)
         for slot, label in due_slots(now):
@@ -324,7 +350,7 @@ def run(store, news, telegram, chats, zone):
                 chat = message.get("chat", {}).get("id")
                 if chat in chats and message.get("chat", {}).get("type") == "private" and isinstance(message.get("text"), str):
                     try:
-                        reply = handle(store, news, chat, message["text"], dt.datetime.now(zone))
+                        reply = handle(store, news, chat, message["text"], dt.datetime.now(zone), research)
                     except ValueError as error:
                         reply = str(error)
                     telegram.send(chat, reply)
@@ -336,7 +362,8 @@ def run(store, news, telegram, chats, zone):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("run", "preview"), nargs="?", default="preview")
+    parser.add_argument("mode", choices=("run", "preview", "search", "research", "compare", "compareinr", "filings", "bond"), nargs="?", default="preview")
+    parser.add_argument("query", nargs="*")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     zone = ZoneInfo(os.getenv("FINYUPS_TIMEZONE", "Asia/Kolkata"))
@@ -346,6 +373,12 @@ def main():
     market = os.getenv("FINYUPS_MARKET", "global")
     if market not in MARKETS:
         parser.error("Unknown FINYUPS_MARKET")
+    if args.mode not in ("preview", "run"):
+        try:
+            print(Research().handle(args.mode, " ".join(args.query), market, dt.datetime.now(zone)))
+        except ResearchError as exc:
+            parser.exit(2, str(exc)+"\n")
+        return
     if args.mode == "preview":
         now = dt.datetime.now(zone)
         articles, failed = news.collect()

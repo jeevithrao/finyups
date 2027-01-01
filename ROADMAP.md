@@ -3,13 +3,14 @@
 ## Profile and objectives
 General global market intelligence first, with adaptive personalisation. India-resident, INR base, initial monthly budget below INR 1,000, mixed short/long horizon, flexible risk, passive income priority; Groww currently used but broker independence required. Never assume a user's actual portfolio exists.
 
-## Phase 1 (current)
+## Phase 1 (implemented)
 - Source catalog, fetch/cache, timestamps and source links, deterministic news prioritisation
 - Market focus, allowlisted Telegram commands, persisted watchlist and briefing schedule
 - General briefing for users with no holdings
 - Offline fixture tests and documented setup
 
-## Phase 2 — investment research
+## Phase 2 — investment research (initial implementation)
+- Implemented: optional Twelve Data catalog and split-adjusted daily series, exact venue resolution, historical returns/risk, common-date and INR price comparisons, optional SEC annual USD US-GAAP figures, manual fixed-rate bond yield calculator. Provider live access depends on credentials and plan. Remaining items below are not yet complete.
 - Security master keyed by exchange, currency and symbol/ISIN; distinguish listing and underlying exposure.
 - Validated provider adapters; evidence and coverage for historical adjusted total return, valuation, financial statements, dividend history, bonds, ETFs, funds, REITs.
 - Search and asset-specific reports; compare peers, benchmarks and like-for-like periods. INR returns versus local currency. No invented missing metrics.
