@@ -44,7 +44,7 @@ class Bridge:
     def request(self, route, data=None):
         try:
             req = urllib.request.Request(self.origin+route, data=None if data is None else json.dumps(data).encode(),
-                 headers={"Authorization": "Bearer "+self.secret, "Content-Type": "application/json"})
+                 headers={"X-FinYups-Bridge-Secret": self.secret, "Content-Type": "application/json"})
             with self.opener.open(req, timeout=15) as res:
                 payload = res.read(65537)
                 if len(payload)>65536: raise ValueError("Response too large")
@@ -52,6 +52,14 @@ class Bridge:
         except urllib.error.HTTPError as exc:
             status = exc.code
             hint = {401:"Check bridge authentication.",403:"Check FINYUPS_BRIDGE_SECRET in GitHub matches BRIEFING_BRIDGE_SECRET in Cloudflare.",404:"Check Worker URL and deployed version.",429:"Cloudflare quota or rate limit.",503:"Check Cloudflare D1 binding, allowlist and Worker logs."}.get(status,"Check Worker health and deployment.")
+            if status == 403:
+                marker = exc.headers.get("X-FinYups-Bridge-Result") if exc.headers else None
+                if marker == "missing-header":
+                    hint = "FinYups Worker did not receive its authentication header."
+                elif marker == "rejected":
+                    hint = "FinYups Worker received a header but rejected it. Verify the deployed BRIEFING_BRIDGE_SECRET."
+                else:
+                    hint = "No FinYups auth marker received. Check deployed Worker version or Cloudflare edge policy."
             raise BridgeError(f"Cloud bridge HTTP {status} on {route}. {hint}") from None
         except urllib.error.URLError as exc:
             reason = exc.reason
@@ -65,7 +73,7 @@ class Bridge:
         except Exception:
             raise BridgeError(f"Cloud bridge invalid response on {route}.") from None
     def profiles(self, chats):
-        data = self.request("/internal/settings")
+        data = self.request("/bridge/v1/settings")
         if set(data["chats"]) != {str(x) for x in chats}:
             raise BridgeConfigError("Cloud and GitHub Telegram allowlists differ. Check TELEGRAM_CHAT_IDS on both services.")
         settings = {x: {"market":None,"paused":False,"watches":[]} for x in chats}
@@ -81,16 +89,17 @@ class Bridge:
             settings[chat]["watches"].append(term)
         return settings
     def snapshot(self, chat, text):
-        self.request("/internal/briefing", {"chat":str(chat),"body":text[:3700]})
+        self.request("/bridge/v1/briefing", {"chat":str(chat),"body":text[:3700]})
 
 def main():
     import getpass
+    import os
     from setup_finyups import config, ROOT, chat_ids
     try:
         values = config(ROOT/".env")
         chats = chat_ids(values["TELEGRAM_CHAT_IDS"])
         origin = input("Cloudflare Worker HTTPS origin: ").strip()
-        secret = getpass.getpass("Cloudflare BRIEFING_BRIDGE_SECRET (not the webhook secret): ").strip()
+        secret = os.getenv("FINYUPS_BRIDGE_SECRET","").strip() or getpass.getpass("Cloudflare BRIEFING_BRIDGE_SECRET (not the webhook secret): ").strip()
         bridge = Bridge(origin,secret)
         prefs = bridge.profiles(chats)
         print(f"PASS: bridge authenticated and {len(prefs)} private chat profile(s) matched. No messages sent.")

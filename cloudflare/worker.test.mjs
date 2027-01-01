@@ -53,3 +53,16 @@ test("provider errors never expose key",async()=>{
   await handler(update(1,"/search AAPL"),env,f);
   assert.match(sent[0].text,/unavailable/);assert.doesNotMatch(sent[0].text,/fixture/);
 });
+
+test("new bridge header, piped-secret whitespace, legacy compatibility and auth markers",async()=>{
+  const env=testEnv();env.BRIEFING_BRIDGE_SECRET=bridge+"\r\n";
+  const url="https://fixture.workers.dev/bridge/v1/settings";
+  const reply=await handler(new Request(url,{headers:{"X-FinYups-Bridge-Secret":bridge}}),env);
+  assert.equal(reply.status,200);
+  assert.deepEqual((await reply.json()).chats,["123"]);
+  const missing=await handler(new Request(url),env);
+  assert.equal(missing.status,403);assert.equal(missing.headers.get("X-FinYups-Bridge-Result"),"missing-header");
+  const rejected=await handler(new Request(url,{headers:{"X-FinYups-Bridge-Secret":"wrong",Authorization:"Bearer "+bridge}}),env);
+  assert.equal(rejected.status,403);assert.equal(rejected.headers.get("X-FinYups-Bridge-Result"),"rejected");
+  assert.equal((await handler(new Request("https://fixture.workers.dev/internal/settings",{headers:{Authorization:"Bearer "+bridge}}),env)).status,200);
+});

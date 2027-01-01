@@ -34,3 +34,12 @@ class BridgeTests(unittest.TestCase):
         opener.open.side_effect=urllib.error.URLError(socket.gaierror("private DNS"))
         with self.assertRaisesRegex(BridgeError,"DNS resolution failure"):
             bridge.profiles({5})
+
+    def test_marked_worker_vs_edge_rejection(self):
+        opener=Mock()
+        bridge=Bridge("https://a.b.workers.dev","a"*40,opener)
+        for marker, message in [("missing-header","did not receive"),("rejected","received a header"),(None,"No FinYups auth marker")]:
+            headers={"X-FinYups-Bridge-Result":marker} if marker else {}
+            opener.open.side_effect=urllib.error.HTTPError("https://private.invalid",403,"irrelevant",headers,None)
+            with self.assertRaisesRegex(BridgeError,message):
+                bridge.profiles({5})

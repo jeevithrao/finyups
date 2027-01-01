@@ -160,16 +160,24 @@ async function command(env,chat,text,fetcher=fetch) {
   return "This command is not migrated to the cloud yet. /help lists available commands. The full local app remains available.";
 }
 async function bridge(request,env,path) {
-  if(!request.headers.get("Authorization")?.startsWith("Bearer ")||!sameSecret(request.headers.get("Authorization").slice(7),env.BRIEFING_BRIDGE_SECRET)) return response("Forbidden",403);
+  // A dedicated header avoids intermediaries that handle Authorization specially.
+  // Retain the legacy bearer header for older clients during rollout.
+  const custom=request.headers.get("X-FinYups-Bridge-Secret");
+  const authorization=request.headers.get("Authorization");
+  const supplied=custom!==null?custom:authorization?.startsWith("Bearer ")?authorization.slice(7):null;
+  const expected=typeof env.BRIEFING_BRIDGE_SECRET==="string"?env.BRIEFING_BRIDGE_SECRET.trim():"";
+  if(!/^[A-Za-z0-9_-]{32,256}$/.test(expected)||!sameSecret(supplied,expected)){
+    return new Response("FinYups bridge authentication rejected",{status:403,headers:{"Cache-Control":"no-store","Content-Type":"text/plain; charset=utf-8","X-FinYups-Bridge-Result":supplied===null?"missing-header":"rejected"}});
+  }
   const ids=allowed(env);
   if(!ids.size)return response("Configuration unavailable",503);
-  if(path==="/internal/settings"&&request.method==="GET"){
+  if(["/bridge/v1/settings","/internal/settings"].includes(path)&&request.method==="GET"){
     const chats=[...ids],marks=chats.map(()=>"?").join(",");
     const all=await query(env,"SELECT chat,market,budget,paused FROM profiles WHERE chat IN ("+marks+")",...chats);
     const watches=await query(env,"SELECT chat,term FROM watches WHERE chat IN ("+marks+")",...chats);
     return json({chats,profiles:all.results,watches:watches.results});
   }
-  if(path==="/internal/briefing"&&request.method==="POST"){
+  if(["/bridge/v1/briefing","/internal/briefing"].includes(path)&&request.method==="POST"){
     const data=await body(request);
     if(!ids.has(String(data.chat))||typeof data.body!=="string"||!data.body||data.body.length>3900)return response("Invalid",400);
     await run(env,"INSERT INTO briefings(chat,body,updated_at) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",String(data.chat),data.body,new Date().toISOString());
@@ -181,7 +189,7 @@ async function handler(request,env,fetcher=fetch){
   const path=new URL(request.url).pathname;
   if(path==="/health"&&request.method==="GET")return response("FinYups cloud beta");
   try{
-    if(path.startsWith("/internal/"))return await bridge(request,env,path);
+    if(path.startsWith("/internal/")||path.startsWith("/bridge/v1/"))return await bridge(request,env,path);
     if(path!=="/telegram"||request.method!=="POST")return response("Not found",404);
     if(!sameSecret(request.headers.get("X-Telegram-Bot-Api-Secret-Token"),env.TELEGRAM_WEBHOOK_SECRET))return response("Forbidden",403);
     const update=await body(request);const msg=update?.message,chat=String(msg?.chat?.id??"");
