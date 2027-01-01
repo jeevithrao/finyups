@@ -20,6 +20,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from research import Research, ResearchError
 from income import Income, COMMANDS as INCOME_COMMANDS, DEFAULT_BUDGET, budget_value
+from portfolio import Tracker, init_tracking, COMMANDS as TRACK_COMMANDS, matches
 
 UTC = dt.timezone.utc
 MARKETS = ("global", "india", "us", "uk", "europe", "japan", "hongkong", "singapore", "canada")
@@ -115,21 +116,21 @@ def rank(articles, now, market="global", watch=(), seen=(), hours=48, query=None
         if age < -0.25 or age > hours or article.key in seen:
             continue
         title = normalize(article.title)
-        if query and normalize(query) not in title:
+        if query and not matches(title,query):
             continue
         score = article.weight + 4 * max(0, 1 - age / hours)
         score += min(4, sum(k in title for k in KEYWORDS))
         if market != "global" and market == article.market:
             score += 4
-        score += min(6, sum(3 for w in watch if normalize(w) and normalize(w) in title))
+        score += min(6, sum(3 for w in watch if matches(title,w)))
         old = unique.get(article.key)
         if old is None or score > old[0]:
             unique[article.key] = (score, article)
     ordered = sorted(unique.values(), key=lambda pair: (-pair[0], -pair[1].published.timestamp(), pair[1].key))
     # Preserve a general headline even where a watchlist dominates.
     selected = [a for _, a in ordered[:limit]]
-    if query is None and watch and selected and all(any(normalize(w) in normalize(a.title) for w in watch) for a in selected):
-        general = next((a for _, a in ordered if not any(normalize(w) in normalize(a.title) for w in watch)), None)
+    if query is None and watch and selected and all(any(matches(a.title,w) for w in watch) for a in selected):
+        general = next((a for _, a in ordered if not any(matches(a.title,w) for w in watch)), None)
         if general:
             selected[-1] = general
     return selected
@@ -147,6 +148,7 @@ class Store:
         CREATE TABLE IF NOT EXISTS seen(chat INTEGER, article TEXT, sent_at TEXT, PRIMARY KEY(chat,article));
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
         """)
+        init_tracking(self.db)
 
     def register(self, chat, market="global"):
         with self.db:
@@ -203,6 +205,11 @@ class Store:
                                 [(chat, a.key, now.isoformat()) for a in articles])
             self.db.execute("DELETE FROM seen WHERE sent_at < ?", ((now-dt.timedelta(days=14)).isoformat(),))
             self.db.execute("DELETE FROM deliveries WHERE slot < ?", ((now-dt.timedelta(days=90)).date().isoformat(),))
+
+    def remember_articles(self, chat, articles, now):
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO seen VALUES (?,?,?)",
+                                [(chat,a.key,now.astimezone(UTC).isoformat()) for a in articles])
 
     def offset(self):
         row = self.db.execute("SELECT value FROM meta WHERE key='offset'").fetchone()
@@ -272,7 +279,18 @@ class Telegram:
         for chunk in chunks:
             self.call("sendMessage", chat_id=chat, text=chunk, link_preview_options={"is_disabled": True})
 
-HELP = """FinYups — financial news
+WELCOME = """Welcome to FinYups — your financial research and tracking assistant.
+You don't need a portfolio to begin. Morning and evening general market updates are enabled, with a Sunday weekly review.
+Start here:
+/brief — latest market briefing
+/market — choose between global and regional market focus
+/search <name> — look up a listing
+/budget — set a monthly scenario budget
+/portfolio real — manually recorded holdings (optional)
+/follow <topic> — opt into relevant headline alerts
+/help — all available commands
+Research needs configured market-data access; general news and manual ledger entries do not. No orders are placed."""
+HELP = """FinYups — financial intelligence
 /brief — latest general briefing
 /market [global|india|us|uk|europe|japan|hongkong|singapore|canada] — change market focus
 /watch <company or topic> — prioritize a keyword
@@ -293,31 +311,55 @@ HELP = """FinYups — financial news
 /afford <listing broker FX markup% funding_INR> — budget fit
 /screen <listing, listing> — income candidate comparison
 /discover — configured sample universe
+/buy or /sell <real|paper listing qty price currency FX fees [date]> — manual trades
+/fund or /withdraw <paper INR [date]> — simulated cash
+/received <book listing net_INR [date]> — record actual/simulated income
+/portfolio [real|paper] — holdings and P/L
+/transactions [real|paper] — recent entries
+/undo <book latest_ID> — correct last entry
+/journal <book listing note> — private investment thesis
+/journals [book] — recent notes
+/alert <listing currency above|below threshold> — one-shot daily-close alert
+/alerts, /unalert <ID> — manage alert rules
+/follow <topic>, /unfollow <topic>, /follows — monitored topics
+/followups [topic] — recent stories and possible earlier links
 /settings — show preferences
 /pause — pause scheduled updates
 /resume — resume scheduled updates
 Updates: 08:00, 18:00 daily; Sunday weekly at 19:00 (configured timezone).
-Research uses configured market/SEC providers; portfolios are not yet available."""
+Research and valuations depend on provider access. The real ledger is manual; paper trading is simulation only."""
 
-def make_brief(store, news, chat, now, label="manual", query=None, slot=None):
+def make_brief(store, news, chat, now, label="manual", query=None, slot=None, tracker=None):
     user = store.user(chat)
     articles, failed = news.collect()
-    watches = store.watches(chat)
+    tracker = tracker or Tracker(store.db)
+    watches = list(dict.fromkeys(store.watches(chat) + tracker.focus(chat)))
     hours = 168 if label == "weekly" else 48
     selected = rank(articles, now.astimezone(UTC), user["market"], watches,
                     store.seen(chat, now.astimezone(UTC)) if slot and label != "weekly" else (),
                     hours, query)
-    return render(selected, failed, now, user["market"], label, len(news.sources), watches), selected
+    text=render(selected, failed, now, user["market"], label, len(news.sources), watches)
+    related=[]
+    for a in selected:
+        prior_story=tracker.related(chat,a)
+        if prior_story:
+            related.append(f"{a.title}\nPossibly related: {prior_story['title']}\n{prior_story['url']}")
+    if related:
+        text+="\n\nEarlier story connections (title similarity, unverified):\n"+"\n\n".join(related[:2])
+    if label!="search":
+        snapshot=tracker.brief_summary(chat,now)
+        if snapshot: text+="\n"+snapshot
+    return text, selected
 
-def handle(store, news, chat, message, now, research=None, income=None):
+def handle(store, news, chat, message, now, research=None, income=None, tracker=None):
     command, _, arg = message.strip().partition(" ")
     command = command.split("@")[0].lower()
     arg = arg.strip()
     if command in ("/start", "/help"):
         store.pause(chat, False) if command == "/start" else None
-        return HELP
+        return WELCOME if command=="/start" else HELP
     if command == "/brief":
-        return make_brief(store, news, chat, now)[0]
+        return make_brief(store, news, chat, now, tracker=tracker)[0]
     if command == "/market":
         if not arg:
             return "Current focus: " + store.user(chat)["market"] + "\nAvailable: " + ", ".join(MARKETS)
@@ -331,7 +373,7 @@ def handle(store, news, chat, message, now, research=None, income=None):
     if command == "/news":
         if not normalize(arg):
             return "Usage: /news company or topic"
-        return make_brief(store, news, chat, now, "search", arg)[0]
+        return make_brief(store, news, chat, now, "search", arg, tracker=tracker)[0]
     if command in ("/search", "/research", "/compare", "/compareinr", "/filings", "/bond"):
         try:
             return (research or Research()).handle(command[1:], arg, store.user(chat)["market"], now)
@@ -349,20 +391,71 @@ def handle(store, news, chat, message, now, research=None, income=None):
             return (income or Income(research)).handle(command[1:], arg, store.user(chat)["market"], now, store.budget(chat))
         except ResearchError as exc:
             return str(exc)
+    if command.startswith("/") and command[1:] in TRACK_COMMANDS:
+        try:
+            return (tracker or Tracker(store.db,research)).handle(chat,command[1:],arg,now,news)
+        except ResearchError as exc:
+            return str(exc)
     if command in ("/pause", "/resume"):
         store.pause(chat, command == "/pause")
-        return "Scheduled updates " + ("paused." if command == "/pause" else "enabled.")
+        return "Scheduled updates and alerts " + ("paused." if command == "/pause" else "enabled.")
     if command == "/settings":
         u = store.user(chat)
         return f"Focus: {u['market']}\nScheduled updates: {'paused' if u['paused'] else 'enabled'}\nTimezone: {now.tzinfo}\nMonthly scenario budget: INR {store.budget(chat):,}\nWatchlist: {', '.join(store.watches(chat)) or 'empty'}"
     return HELP
 
+def monitor_once(store,news,telegram,tracker,chats,now,check_prices=False):
+    """Best-effort opt-in checks; persist dedup and one-shot status only after send."""
+    for chat in chats:
+        if store.user(chat)["paused"]:
+            continue
+        try:
+            if tracker.follows(chat):
+                articles,_=news.collect()
+                selected=tracker.follow_candidates(chat,articles,now,store.seen(chat,now.astimezone(UTC)))
+                if selected:
+                    telegram.send(chat,tracker.follow_text(chat,selected,now))
+                    tracker.mark_follow(chat,selected,now)
+                    store.remember_articles(chat,selected,now)
+        except Exception:
+            LOG.warning("Follow-up delivery failed; will retry on next scan.")
+        if check_prices:
+            try:
+                hits=tracker.due_alerts(chat,now)
+                if hits:
+                    lines=["FinYups | Daily-close threshold alerts"]
+                    for a,q in hits:
+                        lines.append(f"#{a['id']} {q.ref}: {q.price} {q.currency} ({q.day}) met {a['direction']} {a['threshold']}.")
+                    lines.append("One-shot condition on completed daily data; not an intraday execution signal.")
+                    telegram.send(chat,"\n".join(lines))
+                    tracker.mark_alerts(chat,hits)
+            except Exception:
+                LOG.warning("Price alert delivery failed; will retry on next scan.")
+
+def process_update(store,news,telegram,chats,update,now,research=None,income=None,tracker=None):
+    update_id=update["update_id"]
+    if update_id<store.offset():
+        return
+    # At-most-once processing for financial ledger mutations: a failed response
+    # must never automatically replay a recorded buy/sell. Crash before command
+    # execution may lose an update; users should inspect /transactions before retrying.
+    store.save_offset(update_id+1)
+    message=update.get("message",{})
+    chat=message.get("chat",{}).get("id")
+    if chat in chats and message.get("chat",{}).get("type")=="private" and isinstance(message.get("text"),str):
+        try:
+            reply=handle(store,news,chat,message["text"],now,research,income,tracker)
+        except ValueError as error:
+            reply=str(error)
+        telegram.send(chat,reply)
+
 def run(store, news, telegram, chats, zone):
     for chat in chats:
         store.register(chat, os.getenv("FINYUPS_MARKET", "global"))
-    offset = store.offset()
     research = Research()
     income = Income(research)
+    tracker = Tracker(store.db,research)
+    last_news_check=last_price_check=-3600.0
     while True:
         now = dt.datetime.now(zone)
         for slot, label in due_slots(now):
@@ -370,24 +463,22 @@ def run(store, news, telegram, chats, zone):
                 if store.user(chat)["paused"] or store.delivered(chat, slot):
                     continue
                 try:
-                    text, selected = make_brief(store, news, chat, now, label, slot=slot)
+                    text, selected = make_brief(store, news, chat, now, label, slot=slot, tracker=tracker)
                     telegram.send(chat, text)
                     store.record(chat, slot, selected, now.astimezone(UTC))
+                    tracker.archive(chat,selected,now)
                 except Exception:
                     LOG.warning("Scheduled delivery failed; will retry.")
+        tick=time.monotonic()
+        if tick-last_news_check>=900:
+            prices=tick-last_price_check>=3600
+            monitor_once(store,news,telegram,tracker,chats,now,prices)
+            last_news_check=tick
+            if prices: last_price_check=tick
         try:
-            updates = telegram.call("getUpdates", offset=offset, timeout=20, allowed_updates=["message"])
+            updates = telegram.call("getUpdates", offset=store.offset(), timeout=20, allowed_updates=["message"])
             for update in updates:
-                message = update.get("message", {})
-                chat = message.get("chat", {}).get("id")
-                if chat in chats and message.get("chat", {}).get("type") == "private" and isinstance(message.get("text"), str):
-                    try:
-                        reply = handle(store, news, chat, message["text"], dt.datetime.now(zone), research, income)
-                    except ValueError as error:
-                        reply = str(error)
-                    telegram.send(chat, reply)
-                offset = update["update_id"] + 1
-                store.save_offset(offset)
+                process_update(store,news,telegram,chats,update,dt.datetime.now(zone),research,income,tracker)
         except RuntimeError:
             LOG.warning("Telegram unavailable; retrying in 15 seconds.")
             time.sleep(15)

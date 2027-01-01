@@ -24,7 +24,8 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Scenarios, risk metrics and watchlist/portfolio-aware event alerting.
 - Entity/event clustering, follow-up chains, novelty detection and configurable digests.
 
-## Phase 4 — dashboard and portfolio
+## Phase 4 — portfolio and monitoring (initial implementation)
+- Implemented: separate manual real/paper ledgers with FIFO cost, paper funding and simulated cash, manually recorded income, partial-safe INR marks, private journal, personalized daily brief, one-shot daily-close price thresholds, opt-in follow topics and heuristic earlier headline linkage. Web dashboard and remaining items below are not yet complete.
 - Optional portfolio import/manual entry; users without holdings always get general updates.
 - Portfolio valuation, income calendar, watchlist, research journal, export and historical analytics.
 - User-configurable briefing timing; persistent hosted service; monitoring, backups and retries.

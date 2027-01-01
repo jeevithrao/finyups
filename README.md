@@ -1,12 +1,12 @@
 # FinYups
-Private financial intelligence bot — Phase 3 income intelligence foundation (v0.3).
+Private financial intelligence bot — Phase 4 portfolio and monitoring foundation (v0.4).
 
 ## What works
 - Morning (08:00), evening (18:00) and Sunday weekly (19:00) briefings in Asia/Kolkata, including weekends, while the bot process runs.
 - General briefings work immediately without a portfolio. Optional watch terms and market focus adjust ranking, not access to broader news.
 - RSS/Atom source ingestion with published timestamps, headline deduplication, freshness filters, stable ranking, links and feed-health reporting.
 - Telegram on-demand briefings, keyword news search, market preference, watchlist and pause/resume.
-- SQLite persists settings, watchlists, scheduled delivery history and Telegram polling offset across normal restarts.
+- SQLite persists settings, watchlists, manual/paper investment ledgers, alert rules, private notes, followed topics, scheduled delivery history and Telegram polling offset across normal restarts.
 - Allowlisted private chat IDs only. No automatic trading, API keys in code, or LLM-generated prices.
 
 ## Getting started (Windows PowerShell)
@@ -38,7 +38,7 @@ export TELEGRAM_CHAT_IDS='YOUR_PRIVATE_CHAT_ID'
 python3 finyups.py run
 ```
 
-Keep the process running to receive scheduled updates. This phase does not deploy a server or create a GitHub Actions scheduler. GitHub Actions is only used for CI. Avoid multiple simultaneous bot processes using the same Telegram token/database.
+Keep the process running to receive scheduled updates and opt-in monitoring. This phase does not deploy a server or create a GitHub Actions scheduler. GitHub Actions is only used for CI. Avoid multiple simultaneous bot processes using the same Telegram token/database.
 
 Optional environment variables:
 - `FINYUPS_DATABASE`: SQLite path (default finyups.sqlite3)
@@ -125,5 +125,44 @@ Telegram has the same commands with a slash, plus /budget. /discover uses a **sm
 - /afford uses observed daily close, whole-share INR delivery scenario (one-share lot assumed), or Groww US fractional scenario ($1 minimum assumption). Broker-specific eligibility, precise share increments, actual price, remittance minimum, fees and account availability **not verified**. Vested minimum order unverified; only modeled fee comparison supported. No executable order.
 - The model supports new broker profiles through code/config changes; no broker account connection or order automation.
 
+## Phase 4: private portfolios, paper simulation, and monitoring
+Real = manual record of your own investments. Paper = simulated cash and manually entered simulated fills. Neither connects to a broker, places orders, or imports transactions automatically. Both work for recording entries without a market data key, using exact listing references from /search or user-verified ticker/MIC references consistently.
+
+Telegram examples (illustrative inputs, not trade instructions):
+```text
+/fund paper 1000
+/buy paper BBB@XNSE 2 100 INR 1 5
+/sell paper BBB@XNSE 1 110 INR 1 5
+/received paper BBB@XNSE 10
+/portfolio paper
+/transactions paper
+/undo paper 4
+/buy real AAPL@XNGS 0.01 200 USD 90 10 2026-12-01
+/portfolio real
+/journal paper BBB@XNSE Hypothetical thesis and evidence to revisit.
+/journals paper
+/alert AAPL@XNGS USD above 350
+/alerts
+/unalert 1
+/follow central bank
+/followups
+/unfollow central bank
+/follows
+```
+
+BBB is a hypothetical listing for the manual paper example. AAPL example is a hypothetical record using user-entered price/FX, not a current quote. /buy and /sell accept book, exact listing, quantity, price in local currency, currency, INR per currency unit, fees in INR, optional trade date. /received records user-entered net cash income in INR (use the actual payout date), not calculated dividends. /fund and /withdraw apply only to paper cash. Dates default to today's configured timezone; new records must be chronological in each book. /undo requires the exact latest entry ID in the same book. Rejects overselling, insufficient paper cash, inconsistent listing currency and malformed quantities. One real and one paper ledger per allowlisted chat. Records and notes are private SQLite data; protect and back up the database.
+
+**Accounting and marks**
+- FIFO cost basis in INR uses entered execution price, FX and fees. Sale realized P/L = INR gross proceeds − fees − disposed lot basis. Dividends are recorded separately. Unrealized P/L uses latest eligible completed daily price and same-day or preceding FX (maximum four calendar days), with timestamps and currency labels.
+- No price API key required for recording entries. /portfolio attempts to mark up to eight open positions; daily summaries try at most two real holdings. On missing data, it reports partial marked value and withholds overall NAV/P&L. Paper cash and ledger are separate from actual holdings. Ratios are simple cost-basis ratios, not total-return/TWR or XIRR. No automatic split, spin-off, rights issue, tax lot adjustment, or entitlement calendar; do not rely on the ledger for tax reporting.
+- /journal stores private notes, /journals shows latest five. /transactions shows latest 15 entries; database retains up to 2,000 ledger entries per book.
+- Incoming Telegram updates use at-most-once processing (offset saved before a command). A failed Telegram reply will not automatically duplicate a recorded trade; a crash before execution can lose the command. Inspect /transactions before manually retrying an uncertain buy/sell. Only run one bot writer.
+
+**Monitoring**
+- General digest remains enabled without portfolio or watchlist. Real holding tickers and followed topics boost ranking, never fully replace general news where another headline is available. Paper holdings do not alter the real-portfolio daily summary.
+- /follow creates an opt-in whole-keyword/phrase filter. Headline checks roughly every 15 minutes while running, at most three follow-up notifications (headlines) daily per chat; stories already delivered are suppressed. /followups [topic] displays recent matching collected headlines. Delivered headline metadata is archived for up to 30 days. Potential earlier related stories are suggested by title-token overlap; this is not a verified event, entity or causal link.
+- /alert creates one-shot threshold conditions (above/below inclusively) on eligible daily closes dated on or after alert creation. Price checks roughly hourly, limited to eight active rules per chat; dependent on provider credentials, quotas and latest completed daily data. No intraday stream or guaranteed time of delivery. /pause stops scheduled briefings and alerts; /resume re-enables them. Price notifications are marked fired after successful send; crash between sending and persistence can still duplicate outgoing notifications.
+- Sequential polling, data delays and source failures can delay updates. Do not depend on this system for time-critical market orders or price protection.
+
 ## Next phases
-See ROADMAP.md. Comprehensive global income screen, total-return data, individual bond lookup, wider fundamentals and valuation, portfolio import, automated event alerts, related-story clustering, full broker/tax cost coverage and hosted deployment are planned.
+See ROADMAP.md. Web dashboard, persistent hosted deployment, comprehensive market data, complete global income screening, total-return series, individual bond lookup, full broker/tax cost coverage, portfolio import, full cashflow analytics and verified event clustering are still planned.
