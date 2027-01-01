@@ -93,12 +93,12 @@ class Bridge:
         if len(payload)>65536:
             raise BridgeError(f"Cloud bridge response too large on {route}.")
         try:
-            return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate") else None
+            return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read") else None
         except (ValueError,UnicodeError):
             raise BridgeError(f"Cloud bridge invalid response on {route}.") from None
 
     def request(self, route, data=None):
-        if route not in ("/bridge/v1/settings","/bridge/v1/briefing","/bridge/v1/notify","/bridge/v1/evaluate"):
+        if route not in ("/bridge/v1/settings","/bridge/v1/briefing","/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read"):
             raise BridgeError("Unknown bridge route.")
         if self.opener is None:
             return self.curl_request(route,data)
@@ -108,7 +108,7 @@ class Bridge:
             with self.opener.open(req, timeout=15) as res:
                 payload = res.read(65537)
                 if len(payload)>65536: raise ValueError("Response too large")
-                return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate") else None
+                return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read") else None
         except urllib.error.HTTPError as exc:
             marker = exc.headers.get("X-FinYups-Bridge-Result") if exc.headers else None
             raise self.http_error(exc.code,route,marker) from None
@@ -127,7 +127,7 @@ class Bridge:
         data = self.request("/bridge/v1/settings")
         if set(data["chats"]) != {str(x) for x in chats}:
             raise BridgeConfigError("Cloud and GitHub Telegram allowlists differ. Check TELEGRAM_CHAT_IDS on both services.")
-        settings = {x: {"market":None,"paused":False,"watches":[]} for x in chats}
+        settings = {x: {"market":None,"paused":False,"watches":[],"holdings":[],"portfolio_focus":True,"income_focus":True} for x in chats}
         for row in data["profiles"]:
             chat = int(row["chat"])
             if chat not in settings or row["market"] not in [None,*MARKETS] or row["paused"] not in (0,1):
@@ -138,9 +138,29 @@ class Bridge:
             if chat not in settings or not isinstance(term,str) or not 1<=len(term)<=80 or len(settings[chat]["watches"])>=30:
                 raise BridgeConfigError("Invalid cloud watchlist.")
             settings[chat]["watches"].append(term)
+        for row in data.get("preferences",[]):
+            chat = int(row["chat"])
+            if chat not in settings or row["portfolio_focus"] not in (0,1) or row["income_focus"] not in (0,1):
+                raise BridgeConfigError("Invalid cloud briefing preference.")
+            settings[chat].update(portfolio_focus=bool(row["portfolio_focus"]),income_focus=bool(row["income_focus"]))
+        for row in data.get("holdings",[]):
+            chat, listing = int(row["chat"]), row["listing"]
+            if (chat not in settings or not settings[chat]["portfolio_focus"] or not isinstance(listing,str)
+                    or not re.fullmatch(r"[A-Z0-9][A-Z0-9.:-]{0,29}@[A-Z0-9][A-Z0-9_-]{0,19}", listing)
+                    or len(settings[chat]["holdings"])>=20):
+                raise BridgeConfigError("Invalid cloud holding focus.")
+            settings[chat]["holdings"].append(listing)
         return settings
     def snapshot(self, chat, text):
         self.request("/bridge/v1/briefing", {"chat":str(chat),"body":text[:3700]})
+    def read_cloud(self, chat, section):
+        if section not in ("real","paper","income","paperincome","forecasts","brief","settings"):
+            raise BridgeError("Invalid cloud snapshot section.")
+        result=self.request("/bridge/v1/read", {"chat":str(chat),"section":section})
+        if (not isinstance(result,dict) or result.get("section")!=section or not isinstance(result.get("text"),str)
+                or len(result["text"])>4500 or not isinstance(result.get("asof"),str) or len(result["asof"])>40):
+            raise BridgeError("Invalid cloud snapshot response.")
+        return {"section":section,"text":result["text"],"asof":result["asof"]}
     def evaluate(self, chat):
         result = self.request("/bridge/v1/evaluate", {"chat":str(chat)})
         if result in ({"state":"none"},{"state":"scored"},{"state":"pending"},{"state":"paused"}):

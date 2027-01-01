@@ -84,6 +84,6 @@ async function ledgerCommand(env,chat,cmd,arg) {
   return ['Manual '+book+' portfolio','Remaining FIFO cost: '+inr(basis),'Realized P/L after entered fees: '+inr(realized),
     ...held.slice(0,15).map(([ref,p])=>ref+' · '+fmtQty(p.qty)+' units · cost '+inr(p.basis)),
     ...(held.length>15?['Showing first 15 of '+held.length+' holdings.']:[]),...(!held.length?['No open holdings.']:[]),
-    'INR using your entered FX. No live valuation, tax calculation, dividends, broker sync or paper cash balance. /transactions '+book].join('\n');
+    'INR using your entered FX. No live valuation, tax calculation, broker sync or paper cash balance. Recorded payouts: /income '+book+'. /transactions '+book].join('\n');
 }
 export {ledgerCommand,parseTrade,summarize};

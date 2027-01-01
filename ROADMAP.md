@@ -63,5 +63,12 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Existing GitHub briefing workflow now checks at most one due outcome per unpaused chat per run. Provider outages or missing target prices remain unscored; daily news delivery is independent. No automatic forecast renewal or automatic orders.
 - Added close range and maximum observed close drawdown to cloud price reports. Advanced fundamentals, bonds, income reports, hosted dashboard/authentication, local data import and portfolio-aware briefings remain pending.
 
+## Phase 12 — cloud research, income and private dashboard view (implemented; deployment pending)
+- Enriched price research (30/90 calendar-day samples, close drawdown/variability, identity, same-currency return gap); optional raw ex-date distribution events only when the provider verifies identity and entitlement. No unsupported yield, issuer financial statements or actual bond quotes.
+- Manual real/paper net payouts and monthly/calendar-year/all-time reports, corrections, scenario income/target, fixed-rate bond math and broker-independent affordability with user-entered fees/FX. No paid dependency for manual tools.
+- Scheduled news prioritizes up to two open real-holding ticker matches plus one income topic, then general market/watch headlines. Only up to 20 listing identifiers go through the private bridge, never balances/quantities/paper holdings. Preferences independently toggle the two focuses. Ticker matching is deliberately conservative and not issuer mapping or price monitoring.
+- Optional local dashboard read-only cloud view, explicit server-side bridge authentication and chat allowlist; local SQLite remains separate. No hosted public dashboard, write synchronization or broker integrations.
+- Remaining: verified global issuer fundamentals, bond/ETF specifics, corporate-action-adjusted income yields, cloud live portfolio valuation, automated renewal and stronger forecast validation, and secure hosted multi-device account access.
+
 ## Acceptance gates
 Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.

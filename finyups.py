@@ -248,16 +248,27 @@ def due_slots(now):
         if dt.timedelta(0) <= now - target < dt.timedelta(minutes=90):
             yield f"{now.date().isoformat()}:{label}", label
 
-def render(articles, failed, now, market, label, source_count, watch=()):
+def render(articles, failed, now, market, label, source_count, watch=(), *, holding_refs=None, holding_count=0, income_keys=(), income_focus=False):
+    holding_refs=holding_refs or {}
     headings = {"morning":"Morning briefing", "evening":"Evening briefing", "weekly":"Weekly review", "manual":"Market briefing", "search":"News search"}
     lines = [f"FinYups | {headings[label]}", f"{now:%Y-%m-%d %H:%M %Z} · Focus: {market.upper()}",
              "General market news" + (" + watchlist focus" if watch else " (no portfolio required)"), ""]
+    if holding_count:
+        lines[2]="General market news + real-holding ticker focus"
+        lines.append(f"Ticker matches: {len(holding_refs)} headlines across up to {holding_count} open listings checked. Keyword matches only; /watch company names for aliases.")
+    if income_focus:
+        lines.append("Income topics prioritized when available (not personalized payout forecasts).")
     if not articles:
         lines.append("No verified new matching headlines in the selected time window. No stale prices or invented updates.")
     for index, a in enumerate(articles, 1):
         local = a.published.astimezone(now.tzinfo)
         context=headline_context(a,market,watch)
-        lines.extend([f"{index}. {a.title}", f"{a.source} · {a.market.upper()} · {local:%d %b %H:%M %Z}", f"{context['category']} · {context['relevance']}", a.url, ""])
+        relevance=context["category"]+" · "+context["relevance"]
+        if a.key in holding_refs:
+            relevance+=" · Holding ticker match: "+", ".join(holding_refs[a.key][:3])
+        if a.key in income_keys:
+            relevance+=" · Income topic"
+        lines.extend([f"{index}. {a.title}", f"{a.source} · {a.market.upper()} · {local:%d %b %H:%M %Z}", relevance, a.url, ""])
     lines.append(f"Feeds responding: {source_count-len(failed)}/{source_count}.")
     if failed:
         lines.append("Unavailable: " + ", ".join(failed))

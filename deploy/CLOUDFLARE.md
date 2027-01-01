@@ -123,3 +123,46 @@ Use `/forecast AAPL@XNGS 7` (only if exact listing price entitlement exists) and
 Existing GitHub schedule checks one due forecast per unpaused chat per run, after attempting the news delivery. If no forecast is eligible it uses no market provider requests. `/evaluate` can check manually. The provider must support the requested history length (up to 100 observations); missing coverage or revised prices may prevent scoring. /forecasts shows results. Existing local tools remain independent.
 
 Run `node --test cloudflare/worker.test.mjs` using Node 24+ to test the D1-compatible SQLite fixture locally. This does not validate actual Cloudflare CPU quotas, market entitlements or Telegram delivery.
+
+
+## Phase 12 upgrade: cloud research, income and read-only dashboard
+
+From the repository root, keep the existing ignored configuration and all secrets:
+
+```powershell
+git pull
+cd cloudflare
+npx --yes wrangler@4 d1 migrations apply finyups --remote
+npx --yes wrangler@4 deploy
+```
+
+Apply migration 0003 before deploying. Existing tables are unchanged; no webhook, API key or GitHub secret needs replacing. In Telegram use `/guide`, `/guide research`, `/guide income`, `/guide news`.
+
+Example commands (all prices, yields, fees and amounts are illustrative):
+
+```
+/market us
+/search AAPL
+/research AAPL@XNGS 90
+/compare AAPL@XNGS, MSFT@XNGS 90
+/dividends AAPL@XNGS
+/incomeplan 5 5 cash
+/target 500 5
+/bond 980 1000 6 3 2
+/afford 200 1 5 0.5 whole
+```
+
+Price reports show actual common dates, sample closing range, drawdown, close-to-close variability and currency limitations. Dividend endpoint depends on provider plan; historical ex-dates are not payment dates. Raw amounts are not split-normalized, so trailing yields are withheld. Do not purchase a plan for this feature. The manual income tools and calculators do not need any provider access. Bond math is based on user-entered verified terms, not bond quotes. All models exclude applicable taxes/fees unless explicitly entered.
+
+`/received paper AAPL@XNGS 25` records fictional net INR income after a paper buy exists; `/income paper` shows month/year/all-time totals and latest entries. Use real only for cash actually received. `/undoincome paper ID` voids the latest active income entry, separately from trades. Manual amounts are independent records, not inferred entitlements; void any related erroneous payout separately. Each income book has a 200-record cap including voids.
+
+Briefing focus defaults on. Only up to 20 sorted, open real listing identifiers per allowlisted chat are transmitted to the authenticated GitHub runner, not quantities, amounts, trade history or paper holdings. Up to two case-sensitive ticker matches and one income-related headline are prioritized before general market/watch headlines. Short identifiers and names without ticker text may be missed; use `/watch company name`. No match means no verified headline match, not no news. Disable using `/portfoliofocus off` and/or `/incomefocus off`; changes affect new briefings only. Existing cached text is not rewritten until refreshed. With no portfolio, general news continues; scheduled checks still use best-effort GitHub scheduling.
+
+Optional local cloud view:
+
+```powershell
+cd ..
+py -3.12 dashboard.py --cloud
+```
+
+Enter your Worker HTTPS origin and the existing bridge secret when prompted (not the bot token or webhook secret). Environment variables FINYUPS_WORKER_URL and FINYUPS_BRIDGE_SECRET can also supply values; never paste secrets into chat. The local .env or environment must contain the same Telegram allowlist as the Worker. If multiple private chats are configured, add `--cloud-chat YOUR_CHAT_ID`. Open http://127.0.0.1:8765 and visit Settings → Cloud snapshots. Choose a section and Refresh. Bridge credentials stay in the local Python process, not in frontend JS or browser storage; the existing dashboard session and loopback host restrictions protect the route. This is a read-only point-in-time cloud view, not ongoing sync or remote hosting. Local portfolio edits still affect SQLite only.

@@ -84,3 +84,18 @@ class ScheduledTests(unittest.TestCase):
             self.assertEqual(deliver(Offline(), bot, {5}, "global", "morning", NOW), 1)
         self.assertIn("Feeds responding: 0/2", bot.sent[0][1])
         self.assertIn("No verified", bot.sent[0][1])
+
+    def test_portfolio_and_income_focus_preserve_general_news(self):
+        class Personal(FakeNews):
+            def collect(self):
+                base=NOW.astimezone(dt.timezone.utc)-dt.timedelta(hours=1)
+                return [Article(title,"https://example.org/"+str(i),"Fixture","global",base,2)
+                        for i,title in enumerate(["AAPL announces results","cat food company report","Bond yields change","General markets update","Inflation report"])],[]
+        text,_,_=briefing(Personal(),"global","morning",NOW,holdings=["AAPL@XNGS","CAT@XNGS"],income_focus=True)
+        self.assertIn("Holding ticker match: AAPL@XNGS",text)
+        self.assertNotIn("Holding ticker match: CAT@XNGS",text)
+        self.assertIn("Income topic",text)
+        self.assertIn("General markets update",text)
+        text,_,_=briefing(Personal(),"global","morning",NOW)
+        self.assertIn("no portfolio required",text)
+        self.assertNotIn("Holding ticker match",text)

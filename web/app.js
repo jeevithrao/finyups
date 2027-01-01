@@ -34,11 +34,18 @@ function updateState(next){const prev=state;state=next;
   $("budget-form").elements.budget.value=next.budget;if(!prev||prev.budget!==next.budget)$("income-form").elements.monthly.value=next.budget;
   text("settings-profile",next.profile+" · "+(next.paused?"Paused":"Scheduled updates enabled"));
   text("settings-timezone","Schedule uses "+next.timezone+". Telegram must be running for delivery.");text("pause-button",next.paused?"Resume scheduled updates":"Pause scheduled updates");
+  $("cloud-refresh").disabled=!next.cloud_readonly;
+  text("cloud-status",next.cloud_readonly?"Authenticated cloud connection · refresh a private read-only view.":"Start the local dashboard with --cloud to connect a private Telegram profile.");
   text("market-connection",next.market_data?"Configured":"Not configured");text("sec-connection",next.sec_data?"Configured":"Not configured");
   showChips("watch-list",next.watches,"unwatch");showChips("follow-list",next.follows,"unfollow");
   const list=$("alert-list");list.replaceChildren();if(!next.alerts.length)list.append(node("p","No active threshold alerts.","muted"));
   next.alerts.forEach(a=>{const row=node("div",undefined,"result-row");const info=node("div");info.append(node("strong",a.ref+" · "+a.direction+" "+a.threshold+" "+a.currency),node("small","Alert #"+a.id+" · daily close only"));const rm=node("button","Remove","btn small outline");buttonAction(rm,async()=>{toast(await action("unalert",String(a.id)));});row.append(info,rm);list.append(row);});
 }
+bindForm("cloud-form",async values=>{
+  text("cloud-output","Loading cloud snapshot…");
+  const result=await api("cloudsnapshot",{section:values.section});
+  text("cloud-output","Retrieved "+result.asof+"\n\n"+result.text);
+},"cloud-output");
 function showChips(id,items,command){const box=$(id);box.replaceChildren();if(!items.length){box.append(node("p","None yet.","muted"));return;}items.forEach(term=>{const c=node("div",undefined,"chip"),x=node("button","×");x.setAttribute("aria-label","Remove "+term);buttonAction(x,async()=>{toast(await action(command,term));});c.append(node("span",term),x);box.append(c);});}
 function showPage(name,writeHash=true){
   if(!pageNames[name])name="overview";page=name;

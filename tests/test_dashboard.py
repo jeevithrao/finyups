@@ -121,4 +121,20 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(request("GET","/../README.md")[0],404)
         finally:server.shutdown();thread.join();server.server_close()
 
+    def test_cloud_snapshot_opt_in_and_local_state_separate(self):
+        from unittest.mock import Mock
+        from briefing_bridge import Bridge
+        before=self.app.dispatch("/api/state")
+        self.assertFalse(before["cloud_readonly"])
+        with self.assertRaises(ResearchError):
+            self.app.dispatch("/api/cloudsnapshot",{"section":"real"})
+        bridge=Mock(spec=Bridge)
+        bridge.read_cloud.return_value={"section":"real","asof":"2027-01-01T00:00:00Z","text":"Cloud fixture"}
+        self.app.cloud_bridge=bridge
+        self.app.cloud_chat=123
+        self.assertTrue(self.app.dispatch("/api/state")["cloud_readonly"])
+        self.assertEqual(self.app.dispatch("/api/cloudsnapshot",{"section":"real"})["text"],"Cloud fixture")
+        bridge.read_cloud.assert_called_once_with(123,"real")
+        self.assertEqual(self.app.dispatch("/api/state")["real"],before["real"])
+
 if __name__=="__main__":unittest.main()

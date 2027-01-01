@@ -11,7 +11,7 @@ import re
 import sys
 from zoneinfo import ZoneInfo
 
-from finyups import MARKETS, News, Telegram, rank, render
+from finyups import MARKETS, News, Telegram, rank, render, matches
 from setup_finyups import chat_ids
 from briefing_bridge import Bridge, BridgeError, BridgeConfigError
 
@@ -37,11 +37,36 @@ def settings(env):
         raise ValueError("Invalid market focus.")
     return token, chats, market
 
-def briefing(news, market, label, now, watches=()):
+INCOME_TERMS=("dividend","dividends","bond","bonds","coupon","credit rating","interest rate","rate cut","rate hike","reit","distribution")
+def holding_matches(title,holdings):
+    # Require the literal uppercase ticker (not a lowercase common word). This
+    # is deliberately conservative; a company-name watch can capture aliases.
+    matches_ref=[]
+    for ref in holdings:
+        ticker=ref.split("@",1)[0]
+        if len(ticker)<3 or not any(c.isalpha() for c in ticker):
+            continue
+        if re.search(r"(?<![A-Za-z0-9])"+re.escape(ticker)+r"(?![A-Za-z0-9])",title):
+            matches_ref.append(ref)
+    return matches_ref
+
+def briefing(news, market, label, now, watches=(), holdings=(), income_focus=False):
     articles, failed = news.collect()
-    selected = rank(articles, now.astimezone(dt.timezone.utc), market,
-                    watch=watches, hours=168 if label == "weekly" else 48)
-    message = render(selected, failed, now, market, label, len(news.sources), watches)
+    utc=now.astimezone(dt.timezone.utc)
+    hours=168 if label=="weekly" else 48
+    general=rank(articles,utc,market,watch=watches,hours=hours)
+    holding_news=rank([a for a in articles if holding_matches(a.title,holdings)],utc,market,watch=watches,hours=hours,limit=2)
+    income_news=rank([a for a in articles if any(matches(a.title,t) for t in INCOME_TERMS)],utc,market,watch=watches,hours=hours,limit=1) if income_focus else []
+    # Reserve room for at least two overall market headlines, deduplicate all groups.
+    selected=[]; seen=set()
+    for a in holding_news+income_news+general:
+        if a.key not in seen:
+            selected.append(a);seen.add(a.key)
+        if len(selected)==5:break
+    holding_refs={a.key:holding_matches(a.title,holdings) for a in selected if holding_matches(a.title,holdings)}
+    income_keys={a.key for a in income_news}
+    message=render(selected,failed,now,market,label,len(news.sources),watches,
+                   holding_refs=holding_refs,holding_count=len(holdings),income_keys=income_keys,income_focus=income_focus)
     return message, len(news.sources)-len(failed), len(news.sources)
 
 def deliver(news, telegram, chats, market, label, now, bridge=None, evaluate=False):
@@ -56,7 +81,8 @@ def deliver(news, telegram, chats, market, label, now, bridge=None, evaluate=Fal
     total = len(news.sources)
     for chat in sorted(chats):
         pref = preferences.get(chat, {})
-        message, healthy, total = briefing(news, pref.get("market") or market, label, now, pref.get("watches", ()))
+        message, healthy, total = briefing(news, pref.get("market") or market, label, now, pref.get("watches", ()),
+                                            pref.get("holdings", ()), pref.get("income_focus", False))
         if bridge:
             try:
                 bridge.snapshot(chat, message)

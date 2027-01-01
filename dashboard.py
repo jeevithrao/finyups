@@ -35,7 +35,9 @@ def point_list(points):
     return [[d.isoformat(),v] for d,v in points]
 
 class Dashboard:
-    def __init__(self,db_path,chat=0,zone=None,research=None,news=None,clock=None):
+    def __init__(self,db_path,chat=0,zone=None,research=None,news=None,clock=None,cloud_bridge=None,cloud_chat=None):
+        self.cloud_bridge=cloud_bridge
+        self.cloud_chat=cloud_chat
         self.db_path=db_path
         self.chat=chat
         self.zone=zone or ZoneInfo(os.getenv("FINYUPS_TIMEZONE","Asia/Kolkata"))
@@ -50,6 +52,7 @@ class Dashboard:
         real=tracker.ledger(self.chat,"real"); paper=tracker.ledger(self.chat,"paper")
         return {"market":u["market"],"markets":list(MARKETS),"budget":store.budget(self.chat),"paused":bool(u["paused"]),
                 "timezone":str(self.zone),"date":now.date().isoformat(),"profile":"local dashboard" if self.chat==0 else "selected Telegram profile",
+                "cloud_readonly":self.cloud_bridge is not None,
                 "market_data":bool(getattr(self.research.provider,"key",True)),
                 "sec_data":bool(getattr(self.research.sec,"agent",False)),
                 "watches":store.watches(self.chat),"follows":tracker.follows(self.chat),
@@ -133,6 +136,14 @@ class Dashboard:
     def dispatch(self,path,payload=None):
         payload=payload or {}
         if not isinstance(payload,dict): raise ResearchError("Expected a JSON object.")
+        if path=="/api/cloudsnapshot":
+            if self.cloud_bridge is None or self.cloud_chat is None:
+                raise ResearchError("Cloud read-only view is not connected. Restart with --cloud.")
+            from briefing_bridge import BridgeError
+            try:
+                return self.cloud_bridge.read_cloud(self.cloud_chat,payload.get("section"))
+            except BridgeError as exc:
+                raise ResearchError(str(exc)) from None
         # Shared engines are serialised; SQLite connections live only within this request.
         with self.lock:
             store=Store(self.db_path)
@@ -234,7 +245,7 @@ def handler_for(app):
         def do_POST(self):
             if not self.host_ok() or not self.authorized(): return
             path=urlsplit(self.path).path
-            if path not in ("/api/news","/api/search","/api/research","/api/compare","/api/portfolio","/api/income","/api/action","/api/forecasts","/api/forecast","/api/evaluate","/api/forecasttrack","/api/forecaststop"):
+            if path not in ("/api/cloudsnapshot","/api/news","/api/search","/api/research","/api/compare","/api/portfolio","/api/income","/api/action","/api/forecasts","/api/forecast","/api/evaluate","/api/forecasttrack","/api/forecaststop"):
                 self.response({"error":"Not found."},404);return
             try:
                 n=int(self.headers.get("Content-Length","0"))
@@ -249,6 +260,8 @@ def handler_for(app):
 def main():
     parser=argparse.ArgumentParser(description="Run FinYups private local web dashboard")
     parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument("--cloud",action="store_true",help="Opt in to authenticated, read-only cloud snapshots. Prompts for bridge credentials.")
+    parser.add_argument("--cloud-chat",type=int,help="Choose a chat from the configured Telegram allowlist when multiple exist.")
     args=parser.parse_args()
     if not 1024<=args.port<=65535: parser.error("Choose a port 1024–65535.")
     try:
@@ -257,7 +270,29 @@ def main():
     except ValueError: parser.error("Invalid dashboard chat ID / Telegram allowlist.")
     if chat<0 or (chat and chat not in allowed):
         parser.error("Dashboard uses local profile 0 by default; a Telegram profile must be explicitly allowlisted.")
-    app=Dashboard(os.getenv("FINYUPS_DATABASE","finyups.sqlite3"),chat)
+    cloud_bridge=cloud_chat=None
+    if args.cloud_chat is not None and not args.cloud:
+        parser.error("--cloud-chat requires --cloud.")
+    if args.cloud:
+        import getpass
+        from setup_finyups import config,chat_ids
+        from briefing_bridge import Bridge,BridgeError,BridgeConfigError
+        try:
+            values=config(ROOT/".env")
+            recipients=chat_ids(values.get("TELEGRAM_CHAT_IDS",""))
+            cloud_chat=args.cloud_chat if args.cloud_chat is not None else next(iter(recipients)) if len(recipients)==1 else None
+            if cloud_chat not in recipients:
+                raise ValueError("Select a configured private chat using --cloud-chat.")
+            origin=os.getenv("FINYUPS_WORKER_URL","").strip() or input("Cloudflare Worker HTTPS origin: ").strip()
+            secret=os.getenv("FINYUPS_BRIDGE_SECRET","").strip() or getpass.getpass("Cloudflare BRIEFING_BRIDGE_SECRET (not Telegram token): ").strip()
+            cloud_bridge=Bridge(origin,secret)
+            cloud_bridge.profiles(recipients)
+            print("Cloud authenticated: read-only snapshots enabled.",flush=True)
+        except (BridgeError,BridgeConfigError) as exc:
+            parser.error(str(exc))
+        except (ValueError,EOFError,OSError):
+            parser.error("Cloud configuration invalid. Check local allowlist, origin and secret; use --cloud-chat for multiple chats.")
+    app=Dashboard(os.getenv("FINYUPS_DATABASE","finyups.sqlite3"),chat,cloud_bridge=cloud_bridge,cloud_chat=cloud_chat)
     server=HTTPServer(("127.0.0.1",args.port),handler_for(app))
     print(f"FinYups dashboard: http://127.0.0.1:{args.port} (local only)",flush=True)
     try: server.serve_forever()

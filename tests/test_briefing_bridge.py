@@ -87,3 +87,18 @@ class BridgeTests(unittest.TestCase):
             request.assert_called_once_with("/bridge/v1/evaluate",{"chat":"5"})
         with patch.object(bridge,"request",return_value={"state":"unknown"}):
             with self.assertRaises(BridgeError):bridge.evaluate(5)
+
+    def test_private_holding_preferences_and_cloud_snapshot(self):
+        bridge=Bridge("https://a.b.workers.dev","a"*40)
+        payload={"chats":["5"],"profiles":[],"watches":[],"preferences":[{"chat":"5","portfolio_focus":1,"income_focus":0}],"holdings":[{"chat":"5","listing":"AAPL@XNGS"}]}
+        with patch.object(bridge,"request",return_value=payload):
+            prefs=bridge.profiles({5})[5]
+            self.assertEqual(prefs["holdings"],["AAPL@XNGS"])
+            self.assertFalse(prefs["income_focus"])
+            payload["holdings"][0]["chat"]="7"
+            with self.assertRaises(ValueError):bridge.profiles({5})
+        snapshot={"section":"real","text":"Private report","asof":"2027-01-01T00:00:00Z"}
+        with patch.object(bridge,"request",return_value=snapshot) as request:
+            self.assertEqual(bridge.read_cloud(5,"real"),snapshot)
+            request.assert_called_once_with("/bridge/v1/read",{"chat":"5","section":"real"})
+            with self.assertRaises(BridgeError):bridge.read_cloud(5,"buy")

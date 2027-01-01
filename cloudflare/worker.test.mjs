@@ -8,6 +8,7 @@ function testEnv(){
   const db=new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("./migrations/0001_initial.sql",import.meta.url),"utf8"));
   db.exec(readFileSync(new URL("./migrations/0002_portfolio_forecasts.sql",import.meta.url),"utf8"));
+  db.exec(readFileSync(new URL("./migrations/0003_income_briefings.sql",import.meta.url),"utf8"));
   return {TELEGRAM_CHAT_IDS:"123",TELEGRAM_BOT_TOKEN:"123:fixture",TELEGRAM_WEBHOOK_SECRET:secret,BRIEFING_BRIDGE_SECRET:bridge,TWELVEDATA_API_KEY:"fixture",
     DB:{prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}},async first(){return db.prepare(sql).get(...args)||null},async run(){return {meta:{changes:db.prepare(sql).run(...args).changes}}}}}}}}};
 }
@@ -158,4 +159,63 @@ test("scheduled evaluation authenticated, allowlisted, respects pause and does n
   assert.deepEqual(await (await handler(req("123"),env,f)).json(),{state:"none"});
   await command(env,"123","/pause");
   assert.deepEqual(await (await handler(req("123"),env,f)).json(),{state:"paused"});
+});
+
+import {calculate,bondMath,scenario} from "./income.mjs";
+import {dividendReport} from "./research_report.mjs";
+test("income calculators use explicit assumptions; paper and real received entries isolated",async()=>{
+  const env=testEnv();
+  assert.equal(scenario(900,5,1,false).contributed,10800);
+  assert.ok(Math.abs(bondMath(1000,1000,6,3,2).ytm-6)<1e-6);
+  assert.match(calculate("target","500 5",900),/₹120000.00/);
+  assert.match(calculate("afford","200 1 5 0.5 whole",900),/4.000000/);
+  assert.match(calculate("incomeplan","5 3 cash",900),/₹32400.00/);
+  assert.match(await command(env,"123","/received real AAPL@XNGS 25"),/Not recorded/);
+  await command(env,"123","/buy real AAPL@XNGS 1 100 USD 80 0");
+  assert.match(await command(env,"123","/received real AAPL@XNGS 25 2025-01-05"),/Recorded ₹25.00/);
+  assert.match(await command(env,"123","/received real AAPL@XNGS 25 2025-02-30"),/Use/);
+  assert.match(await command(env,"123","/income real"),/All time: ₹25.00/);
+  assert.match(await command(env,"123","/income paper"),/All time: ₹0.00/);
+  assert.match(await command(env,"456","/income real"),/All time: ₹0.00/);
+  assert.match(await command(env,"456","/undoincome real 1"),/No change/);
+  assert.match(await command(env,"123","/undoincome real 1"),/voided/);
+  assert.match(await command(env,"123","/income real"),/All time: ₹0.00/);
+});
+test("briefing bridge shares only open real listing identifiers and respects opt-out",async()=>{
+  const env=testEnv();
+  await command(env,"123","/buy real AAPL@XNGS 1 100 USD 80 0");
+  await command(env,"123","/buy real INFY@XNSE 1 100 INR 1 0");
+  await command(env,"123","/sell real INFY@XNSE 1 100 INR 1 0");
+  await command(env,"123","/buy paper MSFT@XNGS 1 100 USD 80 0");
+  await command(env,"456","/buy real OTHER@XNSE 1 100 INR 1 0");
+  const req=()=>new Request("https://fixture.workers.dev/bridge/v1/settings",{headers:{"X-FinYups-Bridge-Secret":bridge}});
+  const data=await (await handler(req(),env)).json();
+  assert.deepEqual(data.holdings,[{chat:"123",listing:"AAPL@XNGS"}]);
+  assert.match(await command(env,"123","/portfoliofocus off"),/set to off/);
+  assert.deepEqual((await (await handler(req(),env)).json()).holdings,[]);
+  await command(env,"123","/incomefocus off");
+  assert.equal((await (await handler(req(),env)).json()).preferences[0].income_focus,0);
+});
+test("research includes cross-currency comparison limits and verified raw ex-date events",()=>{
+  const a={item:{ref:"AAPL@XNGS",currency:"USD",symbol:"AAPL",mic:"XNGS"},rows:new Map([["2025-01-01",100],["2025-01-02",110],["2025-01-03",90]])};
+  const b={item:{...a.item,currency:"INR",ref:"OTHER@XNSE"},rows:a.rows};
+  assert.match(report(a,b,90),/Different currencies/);
+  assert.match(report(a,b,90),/maximum|Maximum close drawdown/);
+  const d={meta:{symbol:"AAPL",mic_code:"XNGS",currency:"USD"},dividends:[{ex_date:"2025-01-05",amount:"0.25"}]};
+  const result=dividendReport(d,a.item,"2025-01-07");
+  assert.match(result,/2025-01-05 · 0.2500/);
+  assert.match(result,/yield.*withheld/i);
+  assert.throws(()=>dividendReport({...d,meta:{...d.meta,mic_code:"XNSE"}},a.item,"2025-01-07"));
+  assert.throws(()=>dividendReport({...d,dividends:[...d.dividends,{ex_date:"2025-01-05",amount:"1"}]},a.item,"2025-01-07"));
+});
+test("cloud dashboard route is authenticated, read-only and chat allowlisted",async()=>{
+  const env=testEnv(),f=async()=>{throw Error("no provider network expected")};
+  const req=(chat,section,key=bridge)=>new Request("https://fixture.workers.dev/bridge/v1/read",{method:"POST",headers:{"X-FinYups-Bridge-Secret":key},body:JSON.stringify({chat,section})});
+  assert.equal((await handler(req("123","real","bad"),env,f)).status,403);
+  assert.equal((await handler(req("456","real"),env,f)).status,400);
+  assert.equal((await handler(req("123","__proto__"),env,f)).status,400);
+  assert.equal((await handler(req("123","/buy real AAPL@XNGS 1 100 USD 80 0"),env,f)).status,400);
+  const res=await (await handler(req("123","real"),env,f)).json();
+  assert.match(res.text,/No open holdings/);
+  assert.equal(res.section,"real");
 });

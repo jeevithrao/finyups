@@ -1,24 +1,27 @@
+import {calculate,incomeCommand} from "./income.mjs";
+import {report,dividendReport,shift} from "./research_report.mjs";
 import {ledgerCommand} from "./ledger.mjs";
 import {forecastCommand,evaluateOne} from "./forecast.mjs";
 const MARKETS = ["global","india","us","uk","europe","japan","hongkong","singapore","canada"];
 const COUNTRIES = {india:["India"],us:["United States"],uk:["United Kingdom"],europe:["Germany","France","Netherlands","Italy","Spain","Switzerland","Belgium"],japan:["Japan"],hongkong:["Hong Kong"],singapore:["Singapore"],canada:["Canada"]};
 const HELP = [
   "FinYups · cloud beta",
-  "/brief — last saved general briefing (requires GitHub bridge)",
-  "/market [global|india|us|uk|europe|japan|hongkong|singapore|canada]",
-  "/search company — find listings",
-  "/research TICKER@MIC — recent daily price history",
-  "/compare TICKER@MIC, TICKER@MIC — common-date comparison",
-  "/watch keyword, /unwatch keyword, /watchlist",
-  "/budget [INR], /settings",
-  "/pause, /resume — cloud briefings (only after GitHub bridge is connected)",
-  "/portfolio [real|paper] — manual holdings, cost and realized P/L",
-  "/buy paper AAPL@XNGS 0.1 200 USD 85 0 — example practice entry",
-  "/sell — same fields as buy; quantity, price, currency, INR FX, INR fees",
-  "/transactions [real|paper], /undo real ID — latest trade correction",
-  "/forecast TICKER@MIC 7|30, /forecasts, /evaluate — experimental price forecast lab",
-  "Start with /search, then /research. Paper entries are practice; no orders placed. Advanced research, income and portfolio tools remain in the local app."
+  "Start here: /guide (new users), /brief (latest news), /market (change focus).",
+  "Research: /search company, /research TICKER@MIC [30|90], /compare TICKER@MIC, TICKER@MIC [30|90], /dividends TICKER@MIC.",
+  "Income: /budget, /incomeplan, /target, /bond, /afford (calculators); /income, /received, /undoincome (manual payouts).",
+  "Portfolio: /portfolio real|paper, /buy, /sell, /transactions, /undo.",
+  "News: /watch keyword, /unwatch keyword, /watchlist, /portfoliofocus on|off, /incomefocus on|off, /pause, /resume.",
+  "Experimental: /forecast TICKER@MIC 7|30, /forecasts, /evaluate.",
+  "/settings · /guide research|income|portfolio|news|forecast for examples. No orders placed."
 ].join("\n");
+const GUIDES={
+  research:"Research walkthrough\n1. /market india (or us/global).\n2. /search Infosys — copy an exact listing from results.\n3. /research TICKER@MIC 90 — ask for a longer sample.\n4. /compare TICKER@MIC, OTHER@MIC 90 — compare same dates.\nDrawdown means a decline from a previous peak; variability shows how much sample price changes differ. Price returns exclude payouts and currency conversion. /dividends TICKER@MIC checks reported ex-dates if provider access allows. For individual bonds, /bond with verified terms; actual bond quotes and issuer fundamentals are not yet in cloud.",
+  income:"Income walkthrough\n/budget 900 — example monthly amount\n/incomeplan 5 5 cash — hypothetical 5% yield for 5 years\n/target 500 5 — modeled capital for ₹500 monthly equivalent at hypothetical 5%\n/afford — budget/fee scenario help\n/bond — fixed-rate bond calculator help\n/received real TICKER@MIC 25 — enter net INR payment actually received (after recording a buy)\n/income real — recorded month/year totals. Income may be irregular or zero; examples are not market rates.",
+  portfolio:"Practice first using a paper ledger.\n/buy paper AAPL@XNGS 0.1 200 USD 85 0 (fictional inputs)\n/portfolio paper\n/transactions paper\n/sell paper AAPL@XNGS 0.05 210 USD 85 0\nFields: book, listing, quantity, price, currency, INR FX, INR fee. For INR use FX 1. /undo paper ID voids latest active trade. Never assume an entry is a broker order. Cloud and local books remain separate.",
+  news:"Daily briefings: morning 08:00 IST, evening 18:00 IST, Sunday review 19:00 IST (scheduler best effort). /brief shows cached news. /watch company name helps match articles that do not use tickers. Open real holdings contribute ticker keywords, not quantities or balances, through the authenticated GitHub bridge; /portfoliofocus off disables this. /incomefocus off disables income-topic priority. /pause or /resume controls scheduled delivery.",
+  forecast:"/forecast AAPL@XNGS 7 (or 30) creates an experimental price estimate if data access permits. /forecasts shows frozen estimates and actual results. /evaluate checks one eligible outcome; scheduled checks also run when enabled. Model switches only with enough non-overlapping historical outcomes. Estimates can be wrong and are not buy/sell signals."
+};
+const GUIDE="Welcome to FinYups. You can use the bot without a portfolio.\n1. /market — choose a market.\n2. /brief — read daily updates.\n3. /guide research — find and compare assets.\n4. /guide income — understand income and budget scenarios.\n5. /guide portfolio — practice safely with a paper ledger.\n6. /guide forecast — measure experimental predictions.\n/guide news explains personalization. /help lists commands.";
 
 const response = (body, status=200) => new Response(body,{status,headers:{"Cache-Control":"no-store","Content-Type":"text/plain; charset=utf-8"}});
 const json = data => new Response(JSON.stringify(data),{headers:{"Cache-Control":"no-store","Content-Type":"application/json"}});
@@ -105,32 +108,36 @@ function priceRows(data,item) {
   }
   return rows;
 }
-const pct=(a,b)=>((b/a-1)*100).toFixed(2)+"%";
-async function history(env,ref,fetcher,outputsize=31) {
+async function resolveListing(env,ref,fetcher) {
   const ticker=ref.split("@")[0];
-  const item=chooseListing(listings(await marketData(env,"symbol_search",{symbol:ticker,outputsize:50},fetcher)),ref);
+  return chooseListing(listings(await marketData(env,"symbol_search",{symbol:ticker,outputsize:50},fetcher)),ref);
+}
+async function history(env,ref,fetcher,outputsize=31) {
+  const item=await resolveListing(env,ref,fetcher);
   const data=await marketData(env,"time_series",{symbol:item.symbol,...(item.mic?{mic_code:item.mic}:{exchange:item.exchange}),interval:"1day",outputsize,adjust:"splits"},fetcher);
   return {item,rows:priceRows(data,item)};
 }
-function report(a,b=null) {
-  const dates=[...a.rows.keys()].filter(d=>!b||b.rows.has(d)).sort();
-  if(dates.length<2) return "Not enough verified completed daily observations for this report.";
-  const start=dates[0],end=dates.at(-1);
-  const summary=x=>{const first=x.rows.get(start),last=x.rows.get(end);
-    let peak=first,drawdown=0,min=first,max=first;
-    for(const d of dates){const close=x.rows.get(d);peak=Math.max(peak,close);drawdown=Math.min(drawdown,close/peak-1);min=Math.min(min,close);max=Math.max(max,close);}
-    return x.item.ref+" · "+x.item.currency+"\n"+first.toFixed(2)+" → "+last.toFixed(2)+" · "+pct(first,last)
-      +"\nSample close range: "+min.toFixed(2)+"–"+max.toFixed(2)+" · maximum close drawdown "+(drawdown*100).toFixed(2)+"%";};
-  return ["Recent daily price report",start+" to "+end+" · "+dates.length+" shared observations",summary(a),...(b?[summary(b)]:[]),
-    "Price-only; local currencies, not total returns or INR conversions. Recent sample, not live quote; exact market entitlement applies. Source: Twelve Data."].join("\n\n");
+async function preferences(env,chat){
+  return await env.DB.prepare("SELECT portfolio_focus,income_focus FROM briefing_preferences WHERE chat=?").bind(chat).first()||{portfolio_focus:1,income_focus:1};
 }
 async function command(env,chat,text,fetcher=fetch) {
   const [cmd,arg]=parseCommand(text);
-  if(cmd==="start"||cmd==="help") return HELP;
+  if(cmd==="start")return "FinYups · cloud beta\n"+GUIDE;
+  if(cmd==="help")return HELP;
+  if(cmd==="guide")return GUIDES[arg.toLowerCase()]||GUIDE;
   if(["buy","sell","portfolio","transactions","undo"].includes(cmd))return ledgerCommand(env,chat,cmd,arg);
   if(["forecast","forecasts","evaluate"].includes(cmd))return forecastCommand(env,chat,cmd,arg,(ref,size)=>history(env,ref,fetcher,size));
+  if(["received","income","undoincome"].includes(cmd))return incomeCommand(env,chat,cmd,arg);
   const p=await profile(env,chat), focus=p.market||"global";
-  if(cmd==="settings") return "Market: "+focus+"\nMonthly illustrative budget: INR "+p.budget+"\nCloud schedule preference: "+(p.paused?"paused":"enabled")+" (requires GitHub bridge)";
+  if(["incomeplan","target","bond","afford"].includes(cmd))return calculate(cmd,arg,p.budget);
+  if(cmd==="portfoliofocus"||cmd==="incomefocus"){
+    const col=cmd==="portfoliofocus"?"portfolio_focus":"income_focus";
+    if(!arg)return cmd+": "+((await preferences(env,chat))[col]?"on":"off")+". Use /"+cmd+" on|off.";
+    if(!["on","off"].includes(arg.toLowerCase()))return "Use /"+cmd+" on|off.";
+    await run(env,"INSERT INTO briefing_preferences(chat,"+col+") VALUES(?,?) ON CONFLICT(chat) DO UPDATE SET "+col+"=excluded."+col,chat,arg.toLowerCase()==="on"?1:0);
+    return cmd+" set to "+arg.toLowerCase()+". Applies to future scheduled briefings.";
+  }
+  if(cmd==="settings") {const flags=await preferences(env,chat);return "Portfolio news focus: "+(flags.portfolio_focus?"on":"off")+"\nIncome news focus: "+(flags.income_focus?"on":"off")+"\nMarket: "+focus+"\nMonthly illustrative budget: INR "+p.budget+"\nCloud schedule preference: "+(p.paused?"paused":"enabled")+" (requires GitHub bridge)";}
   if(cmd==="market"){
     if(!arg) return "Market: "+focus+"\nOptions: "+MARKETS.join(", ");
     if(!MARKETS.includes(arg.toLowerCase())) return "Choose: "+MARKETS.join(", ");
@@ -168,11 +175,26 @@ async function command(env,chat,text,fetcher=fetch) {
       return rows.length?["Search results · Twelve Data",...rows.slice(0,8).map(x=>x.ref+" · "+x.name+" · "+x.country+" "+x.currency+" · "+x.type),"Use /research TICKER@MIC. Search results are not proof of price entitlement."].join("\n"):"No listings returned.";
     }catch{return "Market search unavailable. Check provider key, quota or market entitlement.";}
   }
+  if(cmd==="dividends"){
+    if(!arg.includes("@")||arg.length>85)return "Use /dividends TICKER@MIC. Find exact listing with /search.";
+    try{
+      const item=await resolveListing(env,arg,fetcher);
+      if(!/stock|etf|reit|depositary receipt/i.test(item.type)||/bond|index/i.test(item.type))return "No validated distribution adapter for this type. /bond calculates from verified fixed-rate bond terms.";
+      const today=new Date().toISOString().slice(0,10);
+      const data=await marketData(env,"dividends",{symbol:item.symbol,...(item.mic?{mic_code:item.mic}:{exchange:item.exchange}),start_date:shift(today,-365),end_date:shift(today,-1)},fetcher);
+      return dividendReport(data,item,today);
+    }catch{return "Verified dividend history unavailable (provider plan, quota or identity). No upgrade required: /received and /income work with manually verified net payments; /incomeplan models hypothetical yields.";}
+  }
   if(cmd==="research"||cmd==="compare"){
-    const refs=arg.split(",").map(x=>x.trim());
-    if(refs.length!==(cmd==="compare"?2:1)||refs.some(x=>!x.includes("@")||x.length>85))return cmd==="compare"?"Use /compare AAPL@XNGS, MSFT@XNGS":"Use /research AAPL@XNGS";
-    try{const a=await history(env,refs[0],fetcher);const b=cmd==="compare"?await history(env,refs[1],fetcher):null;return report(a,b);}
-    catch{return "Recent price report unavailable. Confirm exact listing and provider access using /search.";}
+    const windowMatch=arg.match(/\s+(30|90)$/),window=windowMatch?Number(windowMatch[1]):null;
+    const refs=(windowMatch?arg.slice(0,windowMatch.index):arg).split(",").map(x=>x.trim());
+    if(refs.length!==(cmd==="compare"?2:1)||refs.some(x=>!x.includes("@")||x.length>85))return cmd==="compare"?"Use /compare AAPL@XNGS, MSFT@XNGS 90":"Use /research AAPL@XNGS 90";
+    try{
+      const size=window===90?100:window===30?45:31;
+      const a=await history(env,refs[0],fetcher,size), b=cmd==="compare"?await history(env,refs[1],fetcher,size):null;
+      if(b&&a.item.ref.toUpperCase()===b.item.ref.toUpperCase())return "Choose two distinct listings.";
+      return report(a,b,window);
+    }catch{return "Recent price report unavailable. Confirm exact listing and provider access using /search.";}
   }
   return "This command is not migrated to the cloud yet. /help lists available commands. The full local app remains available.";
 }
@@ -192,13 +214,28 @@ async function bridge(request,env,path,fetcher=fetch) {
     const chats=[...ids],marks=chats.map(()=>"?").join(",");
     const all=await query(env,"SELECT chat,market,budget,paused FROM profiles WHERE chat IN ("+marks+")",...chats);
     const watches=await query(env,"SELECT chat,term FROM watches WHERE chat IN ("+marks+")",...chats);
-    return json({chats,profiles:all.results,watches:watches.results});
+    const flags=await query(env,"SELECT chat,portfolio_focus,income_focus FROM briefing_preferences WHERE chat IN ("+marks+")",...chats);
+    // Only open REAL listing identifiers, never quantities, cost, or paper entries.
+    const holdings=await query(env,`WITH open AS (
+      SELECT l.chat,l.listing FROM ledger_trades l LEFT JOIN briefing_preferences p ON p.chat=l.chat
+      WHERE l.chat IN (`+marks+`) AND l.book='real' AND l.voided=0 AND COALESCE(p.portfolio_focus,1)=1
+      GROUP BY l.chat,l.listing HAVING SUM(CASE side WHEN 'buy' THEN qty_units ELSE -qty_units END)>0
+    ), numbered AS (SELECT chat,listing,ROW_NUMBER() OVER(PARTITION BY chat ORDER BY listing) AS n FROM open)
+      SELECT chat,listing FROM numbered WHERE n<=20`,...chats);
+    return json({chats,profiles:all.results,watches:watches.results,preferences:flags.results,holdings:holdings.results});
   }
   if(["/bridge/v1/briefing","/internal/briefing"].includes(path)&&request.method==="POST"){
     const data=await body(request);
     if(!ids.has(String(data.chat))||typeof data.body!=="string"||!data.body||data.body.length>3900)return response("Invalid",400);
     await run(env,"INSERT INTO briefings(chat,body,updated_at) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",String(data.chat),data.body,new Date().toISOString());
     return response("OK");
+  }
+  if(path==="/bridge/v1/read"&&request.method==="POST"){
+    const data=await body(request),chat=String(data.chat);
+    const sections={real:"/portfolio real",paper:"/portfolio paper",income:"/income real",paperincome:"/income paper",forecasts:"/forecasts",brief:"/brief",settings:"/settings"};
+    if(!ids.has(chat)||typeof data.section!=="string"||!Object.hasOwn(sections,data.section))return response("Invalid",400);
+    // Fixed read-only commands only; never accept arbitrary Telegram commands.
+    return json({section:data.section,text:await command(env,chat,sections[data.section],fetcher),asof:new Date().toISOString()});
   }
   if(path==="/bridge/v1/evaluate"&&request.method==="POST"){
     const data=await body(request),chat=String(data.chat);
