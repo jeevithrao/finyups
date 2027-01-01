@@ -11,7 +11,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -v
-      - run: python -m compileall -q finyups.py research.py income.py portfolio.py dashboard.py forecast.py
+      - run: python -m compileall -q finyups.py research.py income.py portfolio.py dashboard.py forecast.py setup_finyups.py
       - run: node --check web/app.js && node --check web/motion.js
   browser:
     runs-on: ubuntu-latest

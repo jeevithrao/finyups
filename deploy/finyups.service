@@ -1,0 +1,17 @@
+[Unit]
+Description=FinYups private Telegram worker and local dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/finyups
+ExecStart=/usr/bin/python3 %h/finyups/setup_finyups.py start
+Restart=on-failure
+RestartSec=20
+UMask=0077
+NoNewPrivileges=yes
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

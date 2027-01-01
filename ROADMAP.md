@@ -45,5 +45,9 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Implemented: custom adaptive motion system and dark/light themes, editorial bento layout, pointer-responsive liquid field, reduced-motion setting, local licensed typography, browser fixtures; five-period SEC annual facts/financial ratios, illustrative DCF sensitivity, headline classification/relevance and related-headline navigation.
 - Remaining: validated non-US fundamentals and financial statements; real market valuation using point-in-time verified earnings/shares/cash flows; macroeconomic time series; verified peer discovery; sentiment/causal testing and point-in-time news features; robust ML experiments; production deployment and live accuracy validation.
 
+## Phase 8 — setup and deployment readiness (implemented, live activation pending)
+- Guided private configuration, challenge-based private Telegram chat discovery, offline/live diagnostics, explicit test delivery, coordinated worker/dashboard startup, online SQLite backups, and a Linux user service with restart and private SSH dashboard access.
+- Pending: user credentials, live authenticated tests, actual free VM availability/provisioning, and sustained delivery/forecast accuracy validation. Free global instrument coverage and always-on hosting are not guaranteed.
+
 ## Acceptance gates
 Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.
