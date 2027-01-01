@@ -2,6 +2,9 @@
 import json
 import socket
 import ssl
+import os
+import shutil
+import subprocess
 import re
 import urllib.error
 import urllib.parse
@@ -33,7 +36,7 @@ class Bridge:
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret):
             raise ValueError("Invalid bridge secret.")
         self.secret = secret
-        self.opener = opener or urllib.request.build_opener(NoRedirect())
+        self.opener = opener
     @classmethod
     def from_env(cls, env):
         origin = env.get("FINYUPS_WORKER_URL", "").strip()
@@ -41,7 +44,64 @@ class Bridge:
         if not origin and not secret:
             return None
         return cls(origin, secret)
+    @staticmethod
+    def http_error(status, route, marker=None):
+        hint = {401:"Check bridge authentication.",403:"No FinYups auth marker received. Check deployed Worker version or Cloudflare edge policy.",404:"Check Worker URL and deployed version.",429:"Cloudflare quota or rate limit.",503:"Check Cloudflare D1 binding, allowlist and Worker logs."}.get(status,"Check Worker health and deployment.")
+        if status == 403 and marker == "missing-header":
+            hint = "FinYups Worker did not receive its authentication header."
+        elif status == 403 and marker == "rejected":
+            hint = "FinYups Worker received a header but rejected it. Verify the deployed BRIEFING_BRIDGE_SECRET."
+        return BridgeError(f"Cloud bridge HTTP {status} on {route}. {hint}")
+
+    def curl_request(self, route, data=None):
+        # -q disables user curl config. Secrets and JSON travel through stdin,
+        # not process arguments or logs. No redirect following or TLS bypass.
+        binary = shutil.which("curl.exe" if os.name == "nt" else "curl")
+        if not binary:
+            raise BridgeError("curl is required for the Cloudflare bridge.")
+        config_lines = [
+            "header = "+json.dumps("X-FinYups-Bridge-Secret: "+self.secret),
+            "header = "+json.dumps("Content-Type: application/json"),
+        ]
+        if data is not None:
+            config_lines.append("data-binary = "+json.dumps(json.dumps(data, ensure_ascii=True)))
+        try:
+            result = subprocess.run(
+                [binary,"-q","--config","-","--silent","--show-error","--proto","=https",
+                 "--max-redirs","0","--connect-timeout","8","--max-time","20",
+                 "--max-filesize","65536","--write-out","\n%{http_code}\n",
+                 self.origin+route],
+                input=("\n".join(config_lines)+"\n").encode("ascii"),
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=25,check=False)
+        except subprocess.TimeoutExpired:
+            raise BridgeError(f"Cloud bridge request timed out on {route}.") from None
+        except OSError:
+            raise BridgeError("Could not run curl for the Cloudflare bridge.") from None
+        if result.returncode:
+            label={6:"DNS resolution failure",7:"connection failure",28:"request timeout",35:"TLS handshake failure",60:"TLS certificate verification failure",63:"response exceeded size cap"}.get(result.returncode,"transport failure")
+            raise BridgeError(f"Cloud bridge {label} (curl {result.returncode}) on {route}.")
+        try:
+            payload, status_text, _ = result.stdout.rsplit(b"\n",2)
+            status=int(status_text)
+        except (ValueError,AttributeError):
+            raise BridgeError(f"Cloud bridge invalid curl response on {route}.") from None
+        if not 200<=status<300:
+            # Do not log any response bodies. Fixed marker can be inferred
+            # only from the exact application-generated rejection text.
+            marker="rejected" if payload.strip()==b"FinYups bridge authentication rejected" else None
+            raise self.http_error(status,route,marker)
+        if len(payload)>65536:
+            raise BridgeError(f"Cloud bridge response too large on {route}.")
+        try:
+            return json.loads(payload) if data is None else None
+        except (ValueError,UnicodeError):
+            raise BridgeError(f"Cloud bridge invalid response on {route}.") from None
+
     def request(self, route, data=None):
+        if route not in ("/bridge/v1/settings","/bridge/v1/briefing"):
+            raise BridgeError("Unknown bridge route.")
+        if self.opener is None:
+            return self.curl_request(route,data)
         try:
             req = urllib.request.Request(self.origin+route, data=None if data is None else json.dumps(data).encode(),
                  headers={"X-FinYups-Bridge-Secret": self.secret, "Content-Type": "application/json"})
@@ -50,17 +110,8 @@ class Bridge:
                 if len(payload)>65536: raise ValueError("Response too large")
                 return json.loads(payload) if data is None else None
         except urllib.error.HTTPError as exc:
-            status = exc.code
-            hint = {401:"Check bridge authentication.",403:"Check FINYUPS_BRIDGE_SECRET in GitHub matches BRIEFING_BRIDGE_SECRET in Cloudflare.",404:"Check Worker URL and deployed version.",429:"Cloudflare quota or rate limit.",503:"Check Cloudflare D1 binding, allowlist and Worker logs."}.get(status,"Check Worker health and deployment.")
-            if status == 403:
-                marker = exc.headers.get("X-FinYups-Bridge-Result") if exc.headers else None
-                if marker == "missing-header":
-                    hint = "FinYups Worker did not receive its authentication header."
-                elif marker == "rejected":
-                    hint = "FinYups Worker received a header but rejected it. Verify the deployed BRIEFING_BRIDGE_SECRET."
-                else:
-                    hint = "No FinYups auth marker received. Check deployed Worker version or Cloudflare edge policy."
-            raise BridgeError(f"Cloud bridge HTTP {status} on {route}. {hint}") from None
+            marker = exc.headers.get("X-FinYups-Bridge-Result") if exc.headers else None
+            raise self.http_error(exc.code,route,marker) from None
         except urllib.error.URLError as exc:
             reason = exc.reason
             category = ("DNS resolution failure" if isinstance(reason,socket.gaierror)

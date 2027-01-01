@@ -43,3 +43,20 @@ class BridgeTests(unittest.TestCase):
             opener.open.side_effect=urllib.error.HTTPError("https://private.invalid",403,"irrelevant",headers,None)
             with self.assertRaisesRegex(BridgeError,message):
                 bridge.profiles({5})
+
+    def test_curl_transport_uses_stdin_not_args(self):
+        from subprocess import CompletedProcess
+        bridge=Bridge("https://a.b.workers.dev","a"*40)
+        with patch("briefing_bridge.shutil.which",return_value="/bin/curl"), patch("briefing_bridge.subprocess.run") as run:
+            run.return_value=CompletedProcess([],0,b'{"chats":["5"],"profiles":[],"watches":[]}\n200\n',b'')
+            self.assertIn(5,bridge.profiles({5}))
+            self.assertNotIn("a"*40,str(run.call_args.args))
+            self.assertIn(b"X-FinYups-Bridge-Secret: "+b"a"*40,run.call_args.kwargs["input"])
+            self.assertNotIn("--insecure",run.call_args.args[0])
+            run.return_value=CompletedProcess([],0,b'OK\n200\n',b'')
+            bridge.snapshot(5,'quoted "message"\nline')
+            self.assertIn(b"data-binary",run.call_args.kwargs["input"])
+            run.return_value=CompletedProcess([],0,b'FinYups bridge authentication rejected\n403\n',b'')
+            with self.assertRaisesRegex(BridgeError,"received a header"):bridge.profiles({5})
+            run.return_value=CompletedProcess([],6,b'',b'stderr sensitive')
+            with self.assertRaisesRegex(BridgeError,"DNS resolution failure"):bridge.profiles({5})
