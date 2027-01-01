@@ -25,12 +25,17 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Entity/event clustering, follow-up chains, novelty detection and configurable digests.
 
 ## Phase 4 — portfolio and monitoring (initial implementation)
-- Implemented: separate manual real/paper ledgers with FIFO cost, paper funding and simulated cash, manually recorded income, partial-safe INR marks, private journal, personalized daily brief, one-shot daily-close price thresholds, opt-in follow topics and heuristic earlier headline linkage. Web dashboard and remaining items below are not yet complete.
+- Implemented: separate manual real/paper ledgers with FIFO cost, paper funding and simulated cash, manually recorded income, partial-safe INR marks, private journal, personalized daily brief, one-shot daily-close price thresholds, opt-in follow topics and heuristic earlier headline linkage. Remaining portfolio items below are not yet complete.
 - Optional portfolio import/manual entry; users without holdings always get general updates.
 - Portfolio valuation, income calendar, watchlist, research journal, export and historical analytics.
 - User-configurable briefing timing; persistent hosted service; monitoring, backups and retries.
 - User privacy, API coverage and licensing checks, broker abstractions, no automated orders.
 - Paper portfolio/backtests with costs, survivorship and look-ahead bias checks.
+
+## Phase 5 — local dashboard and first-run experience (initial implementation)
+- Implemented: local-only responsive browser dashboard, onboarding checklist, beginner glossary, contextual help, no-portfolio news, market switching, source-linked research and comparison charts, income scenarios, manual real/paper portfolio workflows, watch/follow/alert settings and text exports.
+- Optional explicit linking to an allowlisted Telegram profile; standalone local profile otherwise. Shared SQLite and analysis engines; no browser API credentials.
+- Remaining: production authentication, hosted scheduler, remote access, broker import/sync, comprehensive market data, richer reports and broader accessibility/usability testing.
 
 ## Acceptance gates
 Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.

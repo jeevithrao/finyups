@@ -1,5 +1,5 @@
 # FinYups
-Private financial intelligence bot — Phase 4 portfolio and monitoring foundation (v0.4).
+Private financial intelligence bot — Phase 5 local dashboard and guided onboarding (v0.5).
 
 ## What works
 - Morning (08:00), evening (18:00) and Sunday weekly (19:00) briefings in Asia/Kolkata, including weekends, while the bot process runs.
@@ -8,6 +8,35 @@ Private financial intelligence bot — Phase 4 portfolio and monitoring foundati
 - Telegram on-demand briefings, keyword news search, market preference, watchlist and pause/resume.
 - SQLite persists settings, watchlists, manual/paper investment ledgers, alert rules, private notes, followed topics, scheduled delivery history and Telegram polling offset across normal restarts.
 - Allowlisted private chat IDs only. No automatic trading, API keys in code, or LLM-generated prices.
+
+## Start with the dashboard (no Telegram account or market key required)
+
+```powershell
+git clone https://github.com/jeevithrao/finyups.git
+cd finyups
+python dashboard.py
+```
+
+Open **http://127.0.0.1:8765** in your browser and choose **Getting started**. If you already cloned FinYups, run `git pull` instead of cloning again. The dashboard uses the same Python engines as the Telegram bot; no npm install or frontend build is needed.
+
+- **Overview:** general news and a first-run checklist, whether or not you own investments.
+- **Research:** search exact exchange listings, inspect price history, fundamentals when available, or explore the clearly labelled synthetic example.
+- **Compare:** comparable periods, shared dates and local-currency or INR comparisons.
+- **Income:** explore hypothetical contributions, income targets, distribution records, broker cost estimates and a manual bond calculator.
+- **Portfolio:** separate manual real and simulated paper ledgers; no orders are sent to brokers.
+- **News & alerts:** general briefings, follow topics, watch terms, and daily-close price thresholds; the Telegram worker must be running to deliver scheduled messages.
+- **Guide & settings:** plain-language definitions, suggested next steps, editable budget and market preferences, and contextual data limitations.
+
+By default, dashboard profile 0 is separate from Telegram profiles. To use your existing Telegram profile, set `FINYUPS_DASHBOARD_CHAT_ID` to your own positive allowlisted chat ID, set `TELEGRAM_CHAT_IDS` to include that ID, and use the same SQLite path in both processes. The dashboard does not need the Telegram token. Keep the database private; the local dashboard is not a public multi-user web service. Do not expose its port to the internet.
+
+For real security search, charts and price alerts, configure the optional market-data key described under Phase 2. The example chart is synthetic rather than a live quote. Reports can be downloaded as text. Daily news remains usable without a price-data key or portfolio. Scheduled delivery requires the separately running Telegram process; opening the dashboard does not start that scheduler.
+
+Optional browser smoke test (uses synthetic fixtures, no credentials):
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python tests/browser_smoke.py
+```
 
 ## Getting started (Windows PowerShell)
 Install Python 3.12 (3.11+ supported). No third-party packages required; Windows may need timezone data: `python -m pip install tzdata`.
@@ -92,7 +121,7 @@ References:
 - https://www.sec.gov/search-filings/edgar-application-programming-interfaces
 - https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data
 
-**Coverage limits:** Global catalog access does not guarantee historical price, ETF, fund or exchange entitlement. Price metrics exclude dividends, fees, taxes and inflation. No universal bond lookup, bond price feed, audited valuation, individual company fundamentals outside available SEC USD US-GAAP facts, or full total-return series. User portfolios not implemented. No paid subscription is purchased or required to use news or the manual bond calculator.
+**Coverage limits:** Global catalog access does not guarantee historical price, ETF, fund or exchange entitlement. Price metrics exclude dividends, fees, taxes and inflation. No universal bond lookup, bond price feed, audited valuation, individual company fundamentals outside available SEC USD US-GAAP facts, or full total-return series. Manual real/paper portfolios are implemented in Phase 4. No paid subscription is purchased or required to use news or the manual bond calculator.
 
 ## Phase 3: income intelligence and affordability
 Telegram stores a monthly scenario budget per user; default INR 900 is an illustrative assumption, not a known user contribution. Change it with `/budget 750`. CLI uses FINYUPS_MONTHLY_BUDGET (default 900).
@@ -165,4 +194,4 @@ BBB is a hypothetical listing for the manual paper example. AAPL example is a hy
 - Sequential polling, data delays and source failures can delay updates. Do not depend on this system for time-critical market orders or price protection.
 
 ## Next phases
-See ROADMAP.md. Web dashboard, persistent hosted deployment, comprehensive market data, complete global income screening, total-return series, individual bond lookup, full broker/tax cost coverage, portfolio import, full cashflow analytics and verified event clustering are still planned.
+See ROADMAP.md. Persistent hosted deployment, comprehensive market data, complete global income screening, total-return series, individual bond lookup, full broker/tax cost coverage, portfolio import, full cashflow analytics and verified event clustering are still planned.

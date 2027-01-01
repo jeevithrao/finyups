@@ -255,8 +255,8 @@ class Tracker:
             except ResearchError as exc:
                 missing.append((p,str(exc)))
         return ledger,positions,valued,missing
-    def report(self,chat,book,now):
-        state,positions,valued,missing=self.snapshot(chat,book,now)
+    def report(self,chat,book,now,snapshot=None):
+        state,positions,valued,missing=snapshot if snapshot is not None else self.snapshot(chat,book,now)
         basis=sum((p.basis for p in positions),ZERO)
         marked=sum((v for _,_,v in valued),ZERO)
         priced_basis=sum((p.basis for p,_,_ in valued),ZERO)
