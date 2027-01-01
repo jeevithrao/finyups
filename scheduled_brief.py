@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from finyups import MARKETS, News, Telegram, rank, render
 from setup_finyups import chat_ids
-from briefing_bridge import Bridge
+from briefing_bridge import Bridge, BridgeError, BridgeConfigError
 
 ROOT = Path(__file__).resolve().parent
 SLOTS = {"30 2 * * *": "morning", "30 12 * * *": "evening", "30 13 * * 0": "weekly"}
@@ -59,6 +59,9 @@ def deliver(news, telegram, chats, market, label, now, bridge=None):
         if bridge:
             try:
                 bridge.snapshot(chat, message)
+            except BridgeError as exc:
+                print(str(exc))
+                cache_failed += 1
             except Exception:
                 cache_failed += 1
         if pref.get("paused"):
@@ -89,6 +92,9 @@ def main():
         label = label_for(os.getenv("GITHUB_EVENT_NAME", ""), os.getenv("FINYUPS_CRON", ""))
         token, chats, market = settings(os.environ)
         return deliver(news, Telegram(token), chats, market, label, now, Bridge.from_env(os.environ))
+    except (BridgeError, BridgeConfigError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except Exception as exc:
         # Never expose tokens, chat IDs, upstream payloads or headline text to CI logs.
         print(f"Briefing could not complete ({type(exc).__name__}). Check secrets, market focus and provider connectivity.",

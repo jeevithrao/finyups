@@ -1,6 +1,8 @@
 import unittest
-from unittest.mock import patch
-from briefing_bridge import Bridge, worker_origin
+from unittest.mock import patch, Mock
+import urllib.error
+import socket
+from briefing_bridge import Bridge, worker_origin, BridgeError
 from test_scheduled_brief import FakeNews, FakeTelegram, NOW
 from scheduled_brief import deliver
 
@@ -21,3 +23,14 @@ class BridgeTests(unittest.TestCase):
             with patch("builtins.print"):
                 self.assertEqual(deliver(FakeNews(),bot,{5,7},"global","manual",NOW,bridge),0)
             self.assertEqual([x[0] for x in bot.sent],[7])
+
+    def test_diagnostics_no_secret_leak(self):
+        opener=Mock()
+        bridge=Bridge("https://a.b.workers.dev","a"*40,opener)
+        opener.open.side_effect=urllib.error.HTTPError("https://private.invalid",403,"secret hidden",{},None)
+        with self.assertRaisesRegex(BridgeError,"HTTP 403") as err:
+            bridge.profiles({5})
+        self.assertNotIn("private.invalid",str(err.exception))
+        opener.open.side_effect=urllib.error.URLError(socket.gaierror("private DNS"))
+        with self.assertRaisesRegex(BridgeError,"DNS resolution failure"):
+            bridge.profiles({5})
