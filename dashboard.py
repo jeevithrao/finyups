@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from finyups import Store, News, MARKETS, rank, handle
+from finyups import Store, News, MARKETS, rank, handle, headline_context
 from research import Research, ResearchError, UTC, supported_prices, price_report, compare_windows, convert_inr
 from income import Income, COMMANDS as INCOME_COMMANDS, scenario, budget_value
 from portfolio import Tracker, COMMANDS as TRACK_COMMANDS, book_value, money, qtyfmt
@@ -20,10 +20,10 @@ from forecast import Forecasts
 
 ROOT=Path(__file__).resolve().parent
 WEB=ROOT/"web"
-ACTIONS=set(("market","budget","watch","unwatch","watchlist","pause","resume","brief","news","filings","bond","settings",*INCOME_COMMANDS,*TRACK_COMMANDS))
+ACTIONS=set(("market","budget","watch","unwatch","watchlist","pause","resume","brief","news","filings","bond","value","settings",*INCOME_COMMANDS,*TRACK_COMMANDS))
 # Dedicated structured endpoints cover search, research and compare.
-MIME={"/":"text/html; charset=utf-8","/style.css":"text/css; charset=utf-8","/app.js":"text/javascript; charset=utf-8"}
-FILES={"/":"index.html","/style.css":"style.css","/app.js":"app.js"}
+MIME={"/":"text/html; charset=utf-8","/style.css":"text/css; charset=utf-8","/app.js":"text/javascript; charset=utf-8","/motion.js":"text/javascript; charset=utf-8","/fonts/space-grotesk-regular.ttf":"font/ttf","/fonts/space-grotesk-bold.ttf":"font/ttf","/fonts/OFL.txt":"text/plain; charset=utf-8"}
+FILES={path:path.lstrip("/") for path in MIME if path!="/"} | {"/":"index.html"}
 
 def end_date(now):
     return (now.astimezone(UTC)-dt.timedelta(hours=12)).date()-dt.timedelta(days=1)
@@ -64,7 +64,7 @@ class Dashboard:
         for a in chosen:
             old=tracker.related(self.chat,a)
             rows.append({"title":a.title,"url":a.url,"source":a.source,"market":a.market,
-                         "published":a.published.astimezone(self.zone).isoformat(),"related":dict(old) if old else None})
+                         "published":a.published.astimezone(self.zone).isoformat(),"related":dict(old) if old else None,**headline_context(a,store.user(self.chat)["market"],focus)})
         return {"articles":rows,"failed":failed,"source_count":len(self.news.sources),"asof":now.isoformat(),"window_hours":48}
     def search(self,query,market):
         return {"results":[asdict(a)|{"ref":a.ref} for a in self.research.provider.search(query,market)[:15]]}
@@ -179,7 +179,7 @@ class Dashboard:
 
 def handler_for(app):
     class Handler(BaseHTTPRequestHandler):
-        server_version="FinYupsLocal/0.6"
+        server_version="FinYupsLocal/0.7"
         def log_message(self,format,*args):
             # Paths/arguments may reveal portfolio details; don't log them.
             pass

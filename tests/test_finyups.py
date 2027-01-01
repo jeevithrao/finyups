@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from finyups import Article, Store, due_slots, parse_feed, rank, render, handle, make_brief
+from finyups import Article, Store, due_slots, parse_feed, rank, render, handle, make_brief, headline_context
 
 UTC=dt.timezone.utc
 NOW=dt.datetime(2027,1,1,12,tzinfo=UTC)
@@ -28,6 +28,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(rank([a,a,article("Old",age=500)],NOW),[a])
         self.assertEqual(rank([a],NOW,seen={a.key}),[])
         self.assertEqual(rank([a],NOW,query="missing"),[])
+    def test_headline_context(self):
+        a=article("Central bank interest rate decision","india")
+        ctx=headline_context(a,"india",["central bank","unrelated"])
+        self.assertEqual(ctx["category"],"Monetary policy")
+        self.assertIn("Selected market",ctx["relevance"])
+        self.assertIn("central bank",ctx["relevance"])
+        self.assertNotIn("unrelated",ctx["relevance"])
     def test_market_focus(self):
         items=[article("Company results","us"),article("India results","india")]
         self.assertEqual(rank(items,NOW,"india")[0].market,"india")

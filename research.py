@@ -336,8 +336,17 @@ class SEC:
         if cached and time.monotonic()-cached[0]<3600:
             return cached[1]
         url=f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
-        report=annual_facts(self.get(url),dt.date.today())
+        payload=self.get(url)
+        report=annual_facts(payload,dt.date.today())
         report["url"]=url
+        history=[];before=report["period"]
+        for _ in range(4):
+            try:
+                previous=annual_facts(payload,dt.date.today(),before=before)
+            except ResearchError:
+                break
+            history.append(previous);before=previous["period"]
+        report["history"]=history
         if len(self.cache)>=64:
             self.cache.pop(next(iter(self.cache)))
         self.cache[cik]=(time.monotonic(),report)
@@ -350,7 +359,7 @@ FLOW_TAGS={"Revenue":("RevenueFromContractWithCustomerExcludingAssessedTax","Rev
            "Capital expenditure":("PaymentsToAcquirePropertyPlantAndEquipment",)}
 STOCK_TAGS={"Assets":("Assets",),"Liabilities":("Liabilities",),"Equity":("StockholdersEquity",),
             "Cash":("CashAndCashEquivalentsAtCarryingValue",)}
-def annual_facts(payload, today):
+def annual_facts(payload, today, before=None):
     gaap=payload.get("facts",{}).get("us-gaap",{})
     def rows(tag, flow):
         entries=gaap.get(tag,{}).get("units",{}).get("USD",[])
@@ -369,6 +378,7 @@ def annual_facts(payload, today):
         return result
     # Use an annual income statement and never join different fiscal year ends.
     anchor=[r for name in ("Revenue","Net income","Operating cash flow") for tag in FLOW_TAGS[name] for r in rows(tag,True)]
+    if before is not None:anchor=[r for r in anchor if r[0]<before]
     if not anchor:
         raise ResearchError("No comparable USD annual US-GAAP facts found in the SEC filing dataset.")
     year_end=max(r[0] for r in anchor)
@@ -384,6 +394,60 @@ def annual_facts(payload, today):
                     values[name]=chosen[2]; sources[name]=tag; dates.append(chosen[1]); break
     return {"name":payload.get("entityName") or "Issuer", "period":year_end, "filed":max(dates), "values":values,"tags":sources}
 
+def financial_ratios(report, previous=None):
+    """Descriptive accounting ratios; missing/inconsistent facts remain unknown."""
+    values=report["values"]; tags=report.get("tags",{})
+    def ratio(num,den):
+        return num/den if num is not None and den is not None and den>0 and math.isfinite(num/den) else None
+    rev=values.get("Revenue");ni=values.get("Net income");ocf=values.get("Operating cash flow");capex=values.get("Capital expenditure")
+    fcf=ocf-capex if ocf is not None and capex is not None and capex>=0 and math.isfinite(ocf-capex) else None
+    div=values.get("Cash dividends paid")
+    growth=roe=None
+    if previous and 330<=(report["period"]-previous["period"]).days<=400:
+        pv=previous["values"];pt=previous.get("tags",{});old=pv.get("Revenue")
+        if rev is not None and rev>=0 and old is not None and old>0 and tags.get("Revenue") and tags.get("Revenue")==pt.get("Revenue"):
+            growth=ratio(rev-old,old)
+        eq=values.get("Equity");old_eq=pv.get("Equity")
+        if eq is not None and old_eq is not None and eq>0 and old_eq>0 and tags.get("Equity") and tags.get("Equity")==pt.get("Equity"):
+            roe=ratio(ni,(eq+old_eq)/2)
+    return {"Revenue growth (YoY)":growth,"Net margin":ratio(ni,rev),"Operating cash-flow margin":ratio(ocf,rev),
+            "Return on average equity":roe,"Liabilities / assets":ratio(values.get("Liabilities"),values.get("Assets")),
+            "Free cash flow proxy":fcf,"Cash dividend coverage":ratio(fcf,div)}
+
+def valuation_scenario(cash, growth, discount, terminal, years):
+    """User-entered FCFE per-share scenario. No inferred cash flows or price targets."""
+    if not all(math.isfinite(v) for v in (cash,growth,discount,terminal,years)) or not 0<cash<=1e12 or not -90<=growth<=100 or not 0<discount<=100 or not -10<=terminal<=25 or terminal>=discount or not 1<=years<=15 or int(years)!=years:
+        raise ResearchError("Enter positive FCFE per share, growth -90–100%, discount 0–100%, terminal growth -10–25% below discount, and 1–15 whole years.")
+    n=int(years);g=growth/100
+    def value(r,t):
+        if r<=t or r<=0:return None
+        projected=[cash*(1+g)**i/(1+r)**i for i in range(1,n+1)]
+        terminal_pv=cash*(1+g)**n*(1+t)/(r-t)/(1+r)**n
+        if not math.isfinite(sum(projected)+terminal_pv):return None
+        return sum(projected)+terminal_pv,terminal_pv
+    total=value(discount/100,terminal/100)
+    if total is None:raise ResearchError("The supplied assumptions produced an invalid valuation.")
+    table=[]
+    for r in (discount-1,discount,discount+1):
+        row=[]
+        for t in (terminal-.5,terminal,terminal+.5):
+            v=value(r/100,t/100)
+            row.append(v[0] if v else None)
+        table.append((r,row))
+    return {"value":total[0],"terminal_share":total[1]/total[0],"sensitivity":table,"terminal_growths":[terminal-.5,terminal,terminal+.5]}
+
+def valuation_report(cash,growth,discount,terminal,years):
+    result=valuation_scenario(cash,growth,discount,terminal,years)
+    lines=["FinYups | Illustrative equity DCF per-share scenario",
+           f"Modeled value per share: {result['value']:,.2f} (same currency as input)",
+           f"Terminal value share: {result['terminal_share']:.1%}",
+           "Sensitivity: discount rate (rows) / terminal growth (columns)",
+           " | ".join(f"{t:g}%" for t in result["terminal_growths"])]
+    for r,row in result["sensitivity"]:
+        lines.append(f"{r:g}%: "+" | ".join(f"{v:,.2f}" if v is not None else "N/A" for v in row))
+    lines.append("User-supplied normalized free cash flow to equity per share, fixed annual growth and discount, terminal perpetuity. No implied company valuation, live quote, price target, FX, tax or recommendation. High sensitivity to assumptions.")
+    return "\n".join(lines)
+
 def filings_report(report):
     lines=[f"FinYups | SEC annual company facts — {report['name']}",
            f"Fiscal year end: {report['period']} | Latest source filing date used: {report['filed']}", "USD (US GAAP, annual filings)"]
@@ -391,11 +455,24 @@ def filings_report(report):
     for key in (*FLOW_TAGS,*STOCK_TAGS):
         value=values.get(key)
         lines.append(f"{key}: {value:,.0f} USD" if value is not None else f"{key}: not available")
-    if values.get("Revenue",0)>0 and "Net income" in values:
-        lines.append("Net margin: "+pct(values["Net income"]/values["Revenue"]))
-    if values.get("Assets",0)>0 and "Liabilities" in values:
-        lines.append("Liabilities / assets: "+pct(values["Liabilities"]/values["Assets"]))
-    lines.extend(["SEC company facts (may include restatements):",report["url"],
+    previous=next(iter(report.get("history",[])),None)
+    ratios=financial_ratios(report,previous)
+    lines.append("\nFinancial quality (derived, no investment rating)")
+    for label,value in ratios.items():
+        if label in ("Free cash flow proxy","Cash dividend coverage"):
+            shown=("not available" if value is None else f"{value:,.2f}"+(" USD" if label=="Free cash flow proxy" else "×"))
+        else:
+            shown="not available" if value is None else pct(value)
+        lines.append(f"{label}: {shown}")
+    if previous:
+        lines.append("\nAnnual history — USD (latest known filing facts; missing values withheld)")
+        for row in [report]+report["history"]:
+            v=row["values"]
+            labels=("Revenue","Net income","Operating cash flow","Cash dividends paid")
+            amounts=" | ".join(label+": "+(f"{v[label]:,.0f}" if label in v else "N/A") for label in labels)
+            lines.append(f"{row['period']} (filed through {row['filed']}): {amounts}")
+    lines.extend(["Cash-flow proxy = operating cash flow minus reported capital expenditure; not FCFE or FCFF. Growth requires matching tags and adjacent 330–400-day fiscal periods. ROE uses average reported equity.",
+                  "SEC company facts (may include restatements):",report["url"],
                   "These are reported accounting figures, not live market valuation. IFRS, quarterly TTM and broker data not included."])
     return "\n".join(lines)
 
@@ -437,6 +514,13 @@ class Research:
             if not re.fullmatch(r"[A-Za-z0-9.\-]{1,20}",ticker):
                 raise ResearchError("Usage: /filings TICKER or TICKER@SEC-EXCHANGE")
             return filings_report(self.sec.annual(ticker,venue))
+        if command=="value":
+            try:
+                values=[float(x) for x in arg.split()]
+                if len(values)!=5:raise ValueError
+            except ValueError:
+                raise ResearchError("Usage: /value FCFE_per_share growth% discount% terminal_growth% years") from None
+            return valuation_report(*values)
         if command=="bond":
             try:
                 values=[float(x) for x in arg.split()]

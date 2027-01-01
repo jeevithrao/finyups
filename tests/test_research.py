@@ -2,7 +2,7 @@ import datetime as dt
 import unittest
 from urllib.parse import urlparse, parse_qs
 from research import (Instrument, Series, TwelveData, Research, ResearchError, months_ago, metrics,
-                      select_window, compare_windows, convert_inr, annual_facts, bond_math, price_report)
+                      select_window, compare_windows, convert_inr, annual_facts, bond_math, price_report, financial_ratios, valuation_scenario, SEC, filings_report)
 from finyups import Store, handle
 
 END=dt.date(2026,12,30)
@@ -92,6 +92,35 @@ class ResearchTests(unittest.TestCase):
         }}}
         result=annual_facts(payload,END)
         self.assertEqual(result["values"],{"Revenue":100,"Net income":10,"Assets":200})
+    def test_dcf_and_sensitivity(self):
+        # A constant perpetual FCFE of 10 discounted at 10% is worth 100 regardless of forecast length.
+        result=valuation_scenario(10,0,10,0,5)
+        self.assertAlmostEqual(result["value"],100)
+        self.assertGreater(result["sensitivity"][0][1][1],result["sensitivity"][2][1][1])
+        self.assertGreater(result["sensitivity"][1][1][2],result["sensitivity"][1][1][0])
+        self.assertIsNone(valuation_scenario(10,0,.4,.2,5)["sensitivity"][0][1][1])
+        for bad in ((10,0,10,10,5),(0,0,10,2,5),(10,0,10,2,1.5)):
+            with self.assertRaises(ResearchError):valuation_scenario(*bad)
+    def test_fiscal_history_and_ratios(self):
+        def row(value,year,tag):
+            end=f"{year}-12-31";filed=f"{year+1}-02-01"
+            return {"val":value,"start":f"{year}-01-01","end":end,"filed":filed,"form":"10-K"}
+        tags={"RevenueFromContractWithCustomerExcludingAssessedTax":(100,120),"NetIncomeLoss":(10,18),
+              "NetCashProvidedByUsedInOperatingActivities":(15,24),"PaymentsToAcquirePropertyPlantAndEquipment":(5,8),
+              "PaymentsOfDividends":(4,5),"StockholdersEquity":(50,70)}
+        data={"entityName":"Example","facts":{"us-gaap":{tag:{"units":{"USD":[row(a,2024,tag),row(b,2025,tag)]}} for tag,(a,b) in tags.items()}}}
+        latest=annual_facts(data,END);prior=annual_facts(data,END,before=latest["period"])
+        result=financial_ratios(latest,prior)
+        self.assertAlmostEqual(result["Revenue growth (YoY)"],.2)
+        self.assertAlmostEqual(result["Return on average equity"],.3)
+        self.assertAlmostEqual(result["Free cash flow proxy"],16)
+        self.assertAlmostEqual(result["Cash dividend coverage"],3.2)
+        prior["tags"]["Revenue"]="A different reporting tag"
+        self.assertIsNone(financial_ratios(latest,prior)["Revenue growth (YoY)"])
+        latest["values"].pop("Capital expenditure")
+        self.assertIsNone(financial_ratios(latest,prior)["Cash dividend coverage"])
+        latest["url"]="https://example.test";latest["history"]=[prior]
+        self.assertIn("Annual history",filings_report(latest))
     def test_bond_par_and_discount(self):
         self.assertAlmostEqual(bond_math(1000,1000,6,5,2)["ytm"],.06)
         self.assertGreater(bond_math(900,1000,6,5,2)["ytm"],.06)

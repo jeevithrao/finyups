@@ -8,7 +8,7 @@ from pathlib import Path
 from dashboard import Dashboard, handler_for
 from http.server import HTTPServer
 from finyups import Article, Store
-from research import Instrument, Series, ResearchError
+from research import Instrument, Series, ResearchError, Research
 
 UTC=dt.timezone.utc
 NOW=dt.datetime(2027,1,1,18,tzinfo=UTC)
@@ -29,7 +29,7 @@ class Provider:
     def fx(self,currency,end):
         return Series(F,tuple((END-dt.timedelta(days=i),90.0) for i in range(800,-1,-1)))
 class Sec: agent=""
-class ResearchFixture: provider=Provider(); sec=Sec()
+class ResearchFixture: provider=Provider(); sec=Sec(); handle=Research.handle
 class News:
     sources=[{"name":"Fixture"}]
     def collect(self):
@@ -46,6 +46,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(state["budget"],900)
         self.assertEqual(state["profile"],"local dashboard")
         self.assertEqual(len(self.app.dispatch("/api/news")["articles"]),1)
+        self.assertIn("category",self.app.dispatch("/api/news")["articles"][0])
     def test_research_and_compare(self):
         self.assertEqual(self.app.dispatch("/api/search",{"query":"Fixture"})["results"][0]["ref"],A.ref)
         data=self.app.dispatch("/api/research",{"ref":A.ref})
@@ -86,6 +87,10 @@ class DashboardTests(unittest.TestCase):
         self.app.dispatch("/api/action",{"command":"budget","arg":"850"})
         telegram=Dashboard(self.db,chat=123,research=ResearchFixture(),news=News(),clock=lambda:NOW)
         self.assertEqual(telegram.dispatch("/api/state")["budget"],777)
+    def test_valuation_action(self):
+        result=self.app.dispatch("/api/action",{"command":"value","arg":"10 0 10 0 5"})
+        self.assertIn("100.00",result["text"])
+        self.assertIn("Sensitivity",result["text"])
     def test_reject_invalid_actions(self):
         with self.assertRaises(ResearchError):self.app.dispatch("/api/action",{"command":"exec","arg":"anything"})
         with self.assertRaises(ResearchError):self.app.dispatch("/api/compare",{"refs":["A"]})
@@ -101,6 +106,10 @@ class DashboardTests(unittest.TestCase):
             code,body=request("GET","/")
             self.assertEqual(code,200);self.assertIn(self.app.token.encode(),body)
             self.assertEqual(request("GET","/app.js")[0],200)
+            self.assertEqual(request("GET","/motion.js")[0],200)
+            self.assertEqual(request("GET","/fonts/space-grotesk-regular.ttf")[0],200)
+            self.assertEqual(request("GET","/fonts/space-grotesk-bold.ttf")[0],200)
+            self.assertEqual(request("GET","/fonts/OFL.txt")[0],200)
             self.assertEqual(request("GET","/api/state")[0],403)
             self.assertEqual(request("GET","/api/state",{"X-FinYups-Session":self.app.token})[0],200)
             self.assertEqual(request("GET","/",{"Host":"evil.example"})[0],403)

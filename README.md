@@ -1,5 +1,5 @@
 # FinYups
-Private financial intelligence bot — Phase 6 experimental adaptive forecasts and broader research (v0.6).
+Private financial intelligence bot — Phase 7 visual redesign and advanced financial research (v0.7).
 
 ## What works
 - Morning (08:00), evening (18:00) and Sunday weekly (19:00) briefings in Asia/Kolkata, including weekends, while the bot process runs.
@@ -221,6 +221,15 @@ Replace the listing and forecast ID with your own result. Forecasts are not reco
 - Phase 6 expands the dashboard comparison window and permits a selected benchmark with return differences in percentage points; comparisons of different currencies with no INR conversion suppress excess return.
 - ECB, Bank of Japan and Bank of Canada feed URLs are linked from their official RSS directories; live availability is best-effort. No broader exchange data entitlements are implied.
 - Evaluation methodology reference: https://otexts.com/fpp3/tscv.html
+
+## Phase 7: Research and interface
+- The dashboard now uses a custom procedural WebGL domain-warped liquid field that reacts to pointer position/velocity and touch-free pointer impulses. A Canvas 2D gradient fallback and static CSS background cover unsupported graphics; it is a visual flow effect, not a physics-accurate fluid solver. Render is capped near 30 FPS at reduced internal resolution and stops when the tab is hidden or ambient motion is off.
+- Midnight (default) and Daylight themes, a visible motion toggle, and persistent browser-only appearance preferences. System reduced-motion overrides the animation switch. Masked heading reveals, staggered sections, cursor-local highlights, glass surfaces, optical alignment, tabular figures, responsive bento layout, and interruptible tactile press states. Bundled Space Grotesk regular/bold fonts are static OFL-licensed faces; no remote fonts or analytics. See web/fonts/OFL.txt.
+- Up to five SEC annual fiscal periods (US GAAP USD, 10-K/10-K/A), sourced and period matched. Adjacent fiscal-year revenue growth and average-equity return only if matching financial tags, positive denominators, 330–400 day spacing. Also net/operating cash-flow margins, liabilities/assets, CFO minus reported capex proxy and cash dividend coverage. Reported cash dividends need positive denominator; missing inputs remain unavailable. Historic facts may be restated; these later snapshots are **not** point-in-time ML training data.
+- Request filings independently in Research or via /filings. SEC User-Agent requires real contact information; API access and issuer matching still vary. No universal non-US financial statements, TTM or live valuation.
+- Illustrative equity DCF: /value FCFE_per_share growth% discount% terminal_growth% years (or Research form). Inputs must be normalized free cash flow to equity per share in one currency, not the CFO-minus-capex proxy. Constant annual initial growth, annual end-period discounting, perpetuity terminal value; reject terminal growth >= discount, show 3x3 sensitivity to discount ±1 percentage point and terminal growth ±0.5 percentage point, and terminal value share. Not an inferred security price or recommendation. Method reference: https://pages.stern.nyu.edu/~adamodar/pdfiles/eqnotes/dcfall.pdf.
+- Headline topics and relevance explanations use deterministic, whole-phrase keyword matching and selected market/watch terms, not sentiment or price causation. Related headline search uses the selected listing name and can miss aliases or return unrelated matches. News is not incorporated into the forecast model.
+- Browser smoke suite on GitHub Actions checks motion preferences, theme, pointer tracking, responsive layout and existing user flows with synthetic fixtures; screenshots are available as a short-lived workflow artifact.
 
 ## Next phases
 See ROADMAP.md. Persistent hosted deployment, comprehensive market data, complete global income screening, total-return series, individual bond lookup, full broker/tax cost coverage, portfolio import, full cashflow analytics and verified event clustering are still planned.

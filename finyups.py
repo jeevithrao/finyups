@@ -109,6 +109,23 @@ class News:
         self.fetched = time.monotonic()
         return self.cached
 
+HEADLINE_TOPICS=(
+    ("Monetary policy",("interest rate","rate cut","rate hike","central bank","repo rate","monetary policy")),
+    ("Inflation & economy",("inflation","gdp","unemployment","recession","consumer price")),
+    ("Company results",("earnings","quarterly results","profit","revenue","financial results")),
+    ("Income & credit",("dividend","distribution","coupon","bond","default","credit rating")),
+    ("Trade & regulation",("tariff","sanction","regulation","trade deal")),
+)
+def headline_context(article, market="global", watch=()):
+    """Explain keyword/market matches without claiming bullish/bearish sentiment."""
+    category=next((label for label,words in HEADLINE_TOPICS if any(matches(article.title,k) for k in words)),"General market")
+    reasons=[]
+    if market!="global" and article.market==market:reasons.append("Selected market")
+    matching=[w[:40] for w in watch if matches(article.title,w)]
+    if matching:reasons.append("Watch/portfolio terms: "+", ".join(matching[:3]))
+    if not reasons:reasons.append("General market coverage")
+    return {"category":category,"relevance":" · ".join(reasons)}
+
 def rank(articles, now, market="global", watch=(), seen=(), hours=48, query=None, limit=5):
     seen = set(seen)
     unique = {}
@@ -239,7 +256,8 @@ def render(articles, failed, now, market, label, source_count, watch=()):
         lines.append("No verified new matching headlines in the selected time window. No stale prices or invented updates.")
     for index, a in enumerate(articles, 1):
         local = a.published.astimezone(now.tzinfo)
-        lines.extend([f"{index}. {a.title}", f"{a.source} · {a.market.upper()} · {local:%d %b %H:%M %Z}", a.url, ""])
+        context=headline_context(a,market,watch)
+        lines.extend([f"{index}. {a.title}", f"{a.source} · {a.market.upper()} · {local:%d %b %H:%M %Z}", f"{context['category']} · {context['relevance']}", a.url, ""])
     lines.append(f"Feeds responding: {source_count-len(failed)}/{source_count}.")
     if failed:
         lines.append("Unavailable: " + ", ".join(failed))
@@ -311,6 +329,7 @@ HELP = """FinYups — financial intelligence
 /forecasttrack <forecast ID> — opt into recurring forecasts
 /forecaststop <forecast ID> — stop recurrence
 /bond <price face coupon% years frequency> — yield calculator
+/value <FCFE/share growth% discount% terminal_growth% years> — illustrative equity DCF
 /budget [INR] — inspect or set monthly scenario budget
 /dividends <listing> — distribution history and reported yield
 /incomeplan <yield% years reinvest|cash> — income scenario
@@ -384,7 +403,7 @@ def handle(store, news, chat, message, now, research=None, income=None, tracker=
         if not normalize(arg):
             return "Usage: /news company or topic"
         return make_brief(store, news, chat, now, "search", arg, tracker=tracker)[0]
-    if command in ("/search", "/research", "/compare", "/compareinr", "/filings", "/bond"):
+    if command in ("/search", "/research", "/compare", "/compareinr", "/filings", "/bond", "/value"):
         try:
             return (research or Research()).handle(command[1:], arg, store.user(chat)["market"], now)
         except ResearchError as exc:
@@ -530,7 +549,7 @@ def run(store, news, telegram, chats, zone):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("run", "preview", "search", "research", "compare", "compareinr", "filings", "bond", *INCOME_COMMANDS), nargs="?", default="preview")
+    parser.add_argument("mode", choices=("run", "preview", "search", "research", "compare", "compareinr", "filings", "bond", "value", *INCOME_COMMANDS), nargs="?", default="preview")
     parser.add_argument("query", nargs="*")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
