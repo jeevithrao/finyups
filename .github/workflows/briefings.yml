@@ -1,0 +1,36 @@
+name: FinYups daily briefings
+on:
+  workflow_dispatch:
+  schedule:
+    # Asia/Kolkata (UTC+5:30), independent of runner timezone.
+    - cron: '30 2 * * *'
+    - cron: '30 12 * * *'
+    - cron: '30 13 * * 0'
+
+permissions:
+  contents: read
+concurrency:
+  group: finyups-briefing
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    # Explicit activation. Manual dispatch permits a one-off test before activation.
+    # Do not resend a scheduled run via automatic/manual retries.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (vars.FINYUPS_SCHEDULE_ENABLED == 'true' && github.run_attempt == 1))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Send private general market briefing
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
+          FINYUPS_MARKET: ${{ vars.FINYUPS_MARKET }}
+          FINYUPS_CRON: ${{ github.event.schedule }}
+        run: python scheduled_brief.py

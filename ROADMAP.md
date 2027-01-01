@@ -49,5 +49,9 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Guided private configuration, challenge-based private Telegram chat discovery, offline/live diagnostics, explicit test delivery, coordinated worker/dashboard startup, online SQLite backups, and a Linux user service with restart and private SSH dashboard access.
 - Pending: user credentials, live authenticated tests, actual free VM availability/provisioning, and sustained delivery/forecast accuracy validation. Free global instrument coverage and always-on hosting are not guaranteed.
 
+## Phase 9 — card-free serverless transition (stage 1 implemented)
+- Opt-in GitHub Actions workflow for general scheduled morning/evening/weekly Telegram news, with a manual dispatch test and secret-only recipients. No cloud portfolio state is uploaded.
+- Pending: live private credential activation and delivery verification; Telegram webhook interactions, durable private database and forecast scoring migration. Scheduling is best effort, not always-on polling.
+
 ## Acceptance gates
 Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.
