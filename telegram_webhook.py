@@ -1,12 +1,15 @@
 """Configure or remove the Cloudflare webhook locally without exposing secrets."""
 import argparse
 import getpass
+import http.client
+import ipaddress
 import json
 import re
 import socket
 import ssl
 import urllib.error
 import urllib.request
+import urllib.parse
 
 from briefing_bridge import worker_origin
 from setup_finyups import config, ROOT, validate
@@ -78,10 +81,35 @@ class WebhookTelegram:
         except Exception:
             raise WebhookError(f"Telegram {method}: unexpected response or connection failure.") from None
 
+def verified_worker_ip(origin):
+    """Resolve a public IPv4 address, verify HTTPS/SNI and the exact Worker health response."""
+    host = urllib.parse.urlsplit(worker_origin(origin)).hostname
+    try:
+        addresses = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        raise WebhookError("Your computer could not resolve the Worker hostname either. Wait for DNS or check the hostname.") from None
+    context = ssl.create_default_context()
+    for addr in sorted({entry[4][0] for entry in addresses}):
+        if not ipaddress.IPv4Address(addr).is_global:
+            continue
+        try:
+            with socket.create_connection((addr,443),timeout=8) as raw:
+                with context.wrap_socket(raw,server_hostname=host) as secure:
+                    secure.sendall(f"GET /health HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode("ascii"))
+                    result = http.client.HTTPResponse(secure)
+                    result.begin()
+                    if result.status == 200 and result.read(128).strip() == b"FinYups cloud beta":
+                        return addr
+        except (OSError, http.client.HTTPException):
+            continue
+    raise WebhookError("No locally resolved public IPv4 address passed the HTTPS certificate and Worker health check.")
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode",choices=["install","status","remove"])
+    p.add_argument("--pin-dns",action="store_true",help="Temporary DNS fallback for install; verifies Worker HTTPS before pinning.")
     args=p.parse_args()
+    if args.pin_dns and args.mode!="install":p.error("--pin-dns applies only to install")
     try:
         values=config(ROOT/".env")
         validate(values,worker=True)
@@ -107,7 +135,12 @@ def main():
         if input(("A webhook is already configured. Replace it? " if active else "Stop local polling first. Install webhook? ")+"Type YES: ").strip().upper()!="YES":
             print("Cancelled; webhook not changed.")
             return 1
-        bot.call("setWebhook",url=origin+"/telegram",secret_token=secret,allowed_updates=["message"],max_connections=1,drop_pending_updates=False)
+        options = {}
+        if args.pin_dns:
+            address = verified_worker_ip(origin)
+            print(f"Verified Worker HTTPS at {address}. This is a temporary fixed-address fallback.")
+            options["ip_address"] = address
+        bot.call("setWebhook",url=origin+"/telegram",secret_token=secret,allowed_updates=["message"],max_connections=1,drop_pending_updates=False,**options)
         print("Webhook installed. Send /start in Telegram and verify the response.")
         return 0
     except WebhookError as exc:

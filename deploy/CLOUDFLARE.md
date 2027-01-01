@@ -62,6 +62,8 @@ py -3.12 telegram_webhook.py install
 
 Enter the deployed origin and the **same webhook secret** as in Cloudflare. Confirm installation. Pending updates are preserved. Verify /start, /settings, /market india, /watch bonds, /watchlist and /search AAPL. Try /research AAPL@XNGS and /compare AAPL@XNGS, MSFT@XNGS only if provider access permits. Listings may be found even if your key cannot access their prices. Reports cover up to 30 earlier daily closes; they are not full fundamentals or predictions.
 
+If Telegram refuses registration with `Failed to resolve host` while the Worker is reachable, first retry after DNS has had time to propagate. If it persists, `py -3.12 telegram_webhook.py install --pin-dns` provides a temporary fallback: it resolves the hostname locally, verifies the public IPv4 address using normal certificate verification and the expected /health response, then uses Telegram's optional fixed address. A Cloudflare address can change; reinstall without the flag once DNS works. Do not disable TLS.
+
 If the Worker doesn't respond, check Cloudflare logs/metrics, bindings and Telegram status without sharing raw logs containing private details. Roll back rather than disabling authentication:
 
 ```powershell
