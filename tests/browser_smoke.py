@@ -90,7 +90,9 @@ def main():
                 page.locator("#trade-form input[name=fees]").fill("5")
                 page.locator("#trade-form button[type=submit]").click()
                 page.locator("#holdings-table").get_by_text("BBB@XNSE",exact=True).wait_for()
-                if screenshots: page.screenshot(path=str(Path(screenshots)/"portfolio.png"),full_page=True)
+                if screenshots:
+                    page.evaluate("window.scrollTo(0,0)")
+                    page.screenshot(path=str(Path(screenshots)/"portfolio.png"),full_page=True)
                 page.locator("nav [data-page=news]").click()
                 page.locator("#follow-form input").fill("global market")
                 page.locator("#follow-form button").click()
@@ -104,7 +106,10 @@ def main():
                 page.set_viewport_size({"width":390,"height":844})
                 page.wait_for_timeout(300)
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),"Mobile overflows horizontally"
-                if screenshots: page.screenshot(path=str(Path(screenshots)/"mobile.png"),full_page=True)
+                if screenshots:
+                    expect(page.locator("#toast")).to_be_hidden(timeout=7000)
+                    page.evaluate("window.scrollTo(0,0)")
+                    page.screenshot(path=str(Path(screenshots)/"mobile.png"),full_page=True)
                 assert not errors,errors
                 browser.close()
                 print("Browser smoke passed: onboarding, research, compare, income, portfolio, follow, settings, mobile layout.")

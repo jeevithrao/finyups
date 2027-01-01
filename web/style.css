@@ -87,3 +87,6 @@ html[data-motion=off] *,html[data-motion=off] *::before,html[data-motion=off] *:
 @media(max-width:370px){.market-select{font-size:0}.market-select select{font-size:.8rem}.breadcrumbs strong{font-size:.74rem}.overview-hero{padding:21px 17px}.hero-copy h1{font-size:2.9rem}}
 
 .research-actions{display:flex;flex-wrap:wrap;gap:10px 20px;margin-top:14px}.research-actions .text-btn{min-height:30px}.news-relevance{font-size:.73rem;color:var(--muted);margin:4px 0}.text-btn:disabled{cursor:not-allowed;opacity:.4}.intro-panel[hidden]{display:none}.overview-hero:has(.intro-panel[hidden]){grid-template-columns:minmax(0,1fr)}
+/* Optical tracking for numeric glyphs, retaining tabular alignment. */
+.metric strong,.income-result>strong,.chart-info strong{letter-spacing:-.038em}
+@media(max-width:760px){.toast{bottom:max(12px,env(safe-area-inset-bottom));right:12px;left:12px;max-width:none;font-size:.88rem}}
