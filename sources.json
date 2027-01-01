@@ -1,0 +1,6 @@
+[
+  {"name":"ET BFSI","market":"india","url":"https://bfsi.economictimes.indiatimes.com/rss/lateststories","weight":2},
+  {"name":"Federal Reserve","market":"us","url":"https://www.federalreserve.gov/feeds/press_monetary.xml","weight":3},
+  {"name":"BBC Business","market":"global","url":"https://feeds.bbci.co.uk/news/business/rss.xml","weight":2},
+  {"name":"SEC","market":"us","url":"https://www.sec.gov/news/pressreleases.rss","weight":2}
+]

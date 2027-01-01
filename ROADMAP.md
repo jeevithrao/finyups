@@ -1,0 +1,33 @@
+# FinYups master blueprint
+
+## Profile and objectives
+General global market intelligence first, with adaptive personalisation. India-resident, INR base, initial monthly budget below INR 1,000, mixed short/long horizon, flexible risk, passive income priority; Groww currently used but broker independence required. Never assume a user's actual portfolio exists.
+
+## Phase 1 (current)
+- Source catalog, fetch/cache, timestamps and source links, deterministic news prioritisation
+- Market focus, allowlisted Telegram commands, persisted watchlist and briefing schedule
+- General briefing for users with no holdings
+- Offline fixture tests and documented setup
+
+## Phase 2 — investment research
+- Security master keyed by exchange, currency and symbol/ISIN; distinguish listing and underlying exposure.
+- Validated provider adapters; evidence and coverage for historical adjusted total return, valuation, financial statements, dividend history, bonds, ETFs, funds, REITs.
+- Search and asset-specific reports; compare peers, benchmarks and like-for-like periods. INR returns versus local currency. No invented missing metrics.
+- Global region adapters; exchange sessions, calendars, currency, stale quote labels.
+
+## Phase 3 — investment intelligence
+- Income distributions and sustainability; distinguish coupon, YTM, distributions, realised income and capital appreciation.
+- Budget and all-in fee feasibility, broker coverage and minimum purchase requirements.
+- Evidence-based multidimensional scores; suppress scores if critical data missing.
+- Scenarios, risk metrics and watchlist/portfolio-aware event alerting.
+- Entity/event clustering, follow-up chains, novelty detection and configurable digests.
+
+## Phase 4 — dashboard and portfolio
+- Optional portfolio import/manual entry; users without holdings always get general updates.
+- Portfolio valuation, income calendar, watchlist, research journal, export and historical analytics.
+- User-configurable briefing timing; persistent hosted service; monitoring, backups and retries.
+- User privacy, API coverage and licensing checks, broker abstractions, no automated orders.
+- Paper portfolio/backtests with costs, survivorship and look-ahead bias checks.
+
+## Acceptance gates
+Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.
