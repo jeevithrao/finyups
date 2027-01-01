@@ -1,7 +1,7 @@
 # FinYups
 Private financial intelligence bot — Phase 8 setup and deployment readiness (v0.8).
 
-**First-time users:** follow [SETUP.md](SETUP.md) for guided secret configuration, diagnostics, one-command startup, private backups and optional always-on Linux hosting.
+**First-time users:** follow [SETUP.md](SETUP.md) for guided secret configuration, diagnostics, one-command startup, private backups and optional always-on Linux hosting. For Northflank container hosting, see [deploy/NORTHFLANK.md](deploy/NORTHFLANK.md).
 
 ## What works
 - Morning (08:00), evening (18:00) and Sunday weekly (19:00) briefings in Asia/Kolkata, including weekends, while the bot process runs.

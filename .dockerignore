@@ -1,0 +1,12 @@
+# The cloud context is explicitly allowlisted; local secrets and SQLite never enter the build.
+**
+!Dockerfile
+!finyups.py
+!research.py
+!income.py
+!portfolio.py
+!forecast.py
+!setup_finyups.py
+!cloud_worker.py
+!sources.json
+!universe.json

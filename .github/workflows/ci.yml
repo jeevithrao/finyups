@@ -11,7 +11,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -v
-      - run: python -m compileall -q finyups.py research.py income.py portfolio.py dashboard.py forecast.py setup_finyups.py
+      - run: python -m compileall -q finyups.py research.py income.py portfolio.py dashboard.py forecast.py setup_finyups.py cloud_worker.py
       - run: node --check web/app.js && node --check web/motion.js
   browser:
     runs-on: ubuntu-latest
@@ -32,3 +32,21 @@ jobs:
           path: browser-screenshots/
           if-no-files-found: warn
           retention-days: 7
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t finyups-ci .
+      - name: Verify worker refuses ephemeral state
+        run: |
+          if docker run --rm -e TELEGRAM_BOT_TOKEN=123:fixture -e TELEGRAM_CHAT_IDS=123 finyups-ci python cloud_worker.py --check; then
+            echo "Worker unexpectedly accepted ephemeral storage"
+            exit 1
+          fi
+      - name: Verify mounted persistent storage preflight
+        run: |
+          testdir=$(mktemp -d)
+          chmod 777 "$testdir"
+          docker run --rm --mount "type=bind,source=$testdir,target=/data" -e TELEGRAM_BOT_TOKEN=123:fixture -e TELEGRAM_CHAT_IDS=123 finyups-ci python cloud_worker.py --check
+          rmdir "$testdir"
