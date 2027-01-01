@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from finyups import MARKETS, News, Telegram, rank, render
 from setup_finyups import chat_ids
+from briefing_bridge import Bridge
 
 ROOT = Path(__file__).resolve().parent
 SLOTS = {"30 2 * * *": "morning", "30 12 * * *": "evening", "30 13 * * 0": "weekly"}
@@ -36,29 +37,39 @@ def settings(env):
         raise ValueError("Invalid market focus.")
     return token, chats, market
 
-def briefing(news, market, label, now):
+def briefing(news, market, label, now, watches=()):
     articles, failed = news.collect()
     selected = rank(articles, now.astimezone(dt.timezone.utc), market,
-                    hours=168 if label == "weekly" else 48)
-    message = render(selected, failed, now, market, label, len(news.sources))
+                    watch=watches, hours=168 if label == "weekly" else 48)
+    message = render(selected, failed, now, market, label, len(news.sources), watches)
     return message, len(news.sources)-len(failed), len(news.sources)
 
-def deliver(news, telegram, chats, market, label, now):
+def deliver(news, telegram, chats, market, label, now, bridge=None):
     # Validate all recipients before sending. Never poll or consume bot updates.
     for chat in sorted(chats):
         if telegram.call("getChat", chat_id=chat).get("type") != "private":
             raise RuntimeError("Recipient is not a verified private chat.")
-    message, healthy, total = briefing(news, market, label, now)
-    failed = 0
+    preferences = bridge.profiles(chats) if bridge else {}
+    # Same fetched snapshot for each profile; News caches the public feed collection.
+    failed = skipped = cache_failed = healthy = 0
+    total = len(news.sources)
     for chat in sorted(chats):
+        pref = preferences.get(chat, {})
+        message, healthy, total = briefing(news, pref.get("market") or market, label, now, pref.get("watches", ()))
+        if bridge:
+            try:
+                bridge.snapshot(chat, message)
+            except Exception:
+                cache_failed += 1
+        if pref.get("paused"):
+            skipped += 1
+            continue
         try:
             telegram.send(chat, message)
         except Exception:
             failed += 1
-    print(f"Feeds responding: {healthy}/{total}. Private deliveries: {len(chats)-failed}/{len(chats)}.")
-    # If all sources fail, the message is explicitly labelled as unavailable
-    # and the run fails for visibility. Do not automatically resend.
-    return 1 if failed or not healthy else 0
+    print(f"Feeds responding: {healthy}/{total}. Private deliveries: {len(chats)-failed-skipped}/{len(chats)}. Paused: {skipped}. Cache failures: {cache_failed}.")
+    return 1 if failed or cache_failed or not healthy else 0
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -77,7 +88,7 @@ def main():
             return 0 if healthy else 1
         label = label_for(os.getenv("GITHUB_EVENT_NAME", ""), os.getenv("FINYUPS_CRON", ""))
         token, chats, market = settings(os.environ)
-        return deliver(news, Telegram(token), chats, market, label, now)
+        return deliver(news, Telegram(token), chats, market, label, now, Bridge.from_env(os.environ))
     except Exception as exc:
         # Never expose tokens, chat IDs, upstream payloads or headline text to CI logs.
         print(f"Briefing could not complete ({type(exc).__name__}). Check secrets, market focus and provider connectivity.",

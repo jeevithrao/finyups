@@ -53,5 +53,9 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Opt-in GitHub Actions workflow for general scheduled morning/evening/weekly Telegram news, with a manual dispatch test and secret-only recipients. No cloud portfolio state is uploaded.
 - Pending: live private credential activation and delivery verification; Telegram webhook interactions, durable private database and forecast scoring migration. Scheduling is best effort, not always-on polling.
 
+## Phase 10 — Cloudflare interactive beta (implementation, live activation pending)
+- Authenticated private Telegram webhook, D1 profile/watch/budget/pause persistence and cached briefings, exact-listing search, recent daily history and common-date price comparison; optional authenticated GitHub briefing bridge.
+- Pending: live free-tier tests, advanced portfolio and forecast state migration, automated forecast evaluation, dashboard synchronization and research parity. Existing local Python features remain intact.
+
 ## Acceptance gates
 Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.

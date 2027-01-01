@@ -1,0 +1,11 @@
+name = "finyups"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "finyups"
+database_id = "REPLACE_WITH_DATABASE_ID"
+migrations_dir = "migrations"

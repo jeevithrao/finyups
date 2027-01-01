@@ -32,5 +32,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
           FINYUPS_MARKET: ${{ vars.FINYUPS_MARKET }}
+          FINYUPS_WORKER_URL: ${{ vars.FINYUPS_WORKER_URL }}
+          FINYUPS_BRIDGE_SECRET: ${{ secrets.FINYUPS_BRIDGE_SECRET }}
           FINYUPS_CRON: ${{ github.event.schedule }}
         run: python scheduled_brief.py
