@@ -1,0 +1,5 @@
+{
+  "global": ["INFY@XNSE", "TCS@XNSE", "AAPL@XNGS", "MSFT@XNGS"],
+  "india": ["INFY@XNSE", "TCS@XNSE"],
+  "us": ["AAPL@XNGS", "MSFT@XNGS"]
+}

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from research import Research, ResearchError
+from income import Income, COMMANDS as INCOME_COMMANDS, DEFAULT_BUDGET, budget_value
 
 UTC = dt.timezone.utc
 MARKETS = ("global", "india", "us", "uk", "europe", "japan", "hongkong", "singapore", "canada")
@@ -140,6 +141,7 @@ class Store:
         self.db.executescript("""
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS users(chat INTEGER PRIMARY KEY, market TEXT NOT NULL, paused INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS budgets(chat INTEGER PRIMARY KEY, monthly INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS watches(chat INTEGER, term TEXT, PRIMARY KEY(chat,term));
         CREATE TABLE IF NOT EXISTS deliveries(chat INTEGER, slot TEXT, PRIMARY KEY(chat,slot));
         CREATE TABLE IF NOT EXISTS seen(chat INTEGER, article TEXT, sent_at TEXT, PRIMARY KEY(chat,article));
@@ -158,6 +160,15 @@ class Store:
             raise ValueError("unknown market")
         with self.db:
             self.db.execute("UPDATE users SET market=? WHERE chat=?", (market, chat))
+
+    def budget(self, chat):
+        row = self.db.execute("SELECT monthly FROM budgets WHERE chat=?", (chat,)).fetchone()
+        return row[0] if row else DEFAULT_BUDGET
+
+    def set_budget(self, chat, value):
+        amount = budget_value(value)
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO budgets VALUES (?,?)", (chat, amount))
 
     def pause(self, chat, paused):
         with self.db:
@@ -274,6 +285,14 @@ HELP = """FinYups — financial news
 /compareinr <listing, listing> — compare in INR
 /filings <US ticker> — SEC annual financial facts
 /bond <price face coupon% years frequency> — yield calculator
+/budget [INR] — inspect or set monthly scenario budget
+/dividends <listing> — distribution history and reported yield
+/incomeplan <yield% years reinvest|cash> — income scenario
+/target <monthly_income_INR yield%> — required capital
+/fees <broker principal_INR FX markup% funding_INR> — modeled cost
+/afford <listing broker FX markup% funding_INR> — budget fit
+/screen <listing, listing> — income candidate comparison
+/discover — configured sample universe
 /settings — show preferences
 /pause — pause scheduled updates
 /resume — resume scheduled updates
@@ -290,7 +309,7 @@ def make_brief(store, news, chat, now, label="manual", query=None, slot=None):
                     hours, query)
     return render(selected, failed, now, user["market"], label, len(news.sources), watches), selected
 
-def handle(store, news, chat, message, now, research=None):
+def handle(store, news, chat, message, now, research=None, income=None):
     command, _, arg = message.strip().partition(" ")
     command = command.split("@")[0].lower()
     arg = arg.strip()
@@ -318,12 +337,24 @@ def handle(store, news, chat, message, now, research=None):
             return (research or Research()).handle(command[1:], arg, store.user(chat)["market"], now)
         except ResearchError as exc:
             return str(exc)
+    if command == "/budget":
+        if arg:
+            try:
+                store.set_budget(chat,arg)
+            except ResearchError as exc:
+                return str(exc)
+        return f"Monthly scenario budget: INR {store.budget(chat):,}. Default INR {DEFAULT_BUDGET:,} is illustrative; change with /budget AMOUNT."
+    if command[1:] in INCOME_COMMANDS and command.startswith("/"):
+        try:
+            return (income or Income(research)).handle(command[1:], arg, store.user(chat)["market"], now, store.budget(chat))
+        except ResearchError as exc:
+            return str(exc)
     if command in ("/pause", "/resume"):
         store.pause(chat, command == "/pause")
         return "Scheduled updates " + ("paused." if command == "/pause" else "enabled.")
     if command == "/settings":
         u = store.user(chat)
-        return f"Focus: {u['market']}\nScheduled updates: {'paused' if u['paused'] else 'enabled'}\nTimezone: {now.tzinfo}\nWatchlist: {', '.join(store.watches(chat)) or 'empty'}"
+        return f"Focus: {u['market']}\nScheduled updates: {'paused' if u['paused'] else 'enabled'}\nTimezone: {now.tzinfo}\nMonthly scenario budget: INR {store.budget(chat):,}\nWatchlist: {', '.join(store.watches(chat)) or 'empty'}"
     return HELP
 
 def run(store, news, telegram, chats, zone):
@@ -331,6 +362,7 @@ def run(store, news, telegram, chats, zone):
         store.register(chat, os.getenv("FINYUPS_MARKET", "global"))
     offset = store.offset()
     research = Research()
+    income = Income(research)
     while True:
         now = dt.datetime.now(zone)
         for slot, label in due_slots(now):
@@ -350,7 +382,7 @@ def run(store, news, telegram, chats, zone):
                 chat = message.get("chat", {}).get("id")
                 if chat in chats and message.get("chat", {}).get("type") == "private" and isinstance(message.get("text"), str):
                     try:
-                        reply = handle(store, news, chat, message["text"], dt.datetime.now(zone), research)
+                        reply = handle(store, news, chat, message["text"], dt.datetime.now(zone), research, income)
                     except ValueError as error:
                         reply = str(error)
                     telegram.send(chat, reply)
@@ -362,7 +394,7 @@ def run(store, news, telegram, chats, zone):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("run", "preview", "search", "research", "compare", "compareinr", "filings", "bond"), nargs="?", default="preview")
+    parser.add_argument("mode", choices=("run", "preview", "search", "research", "compare", "compareinr", "filings", "bond", *INCOME_COMMANDS), nargs="?", default="preview")
     parser.add_argument("query", nargs="*")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -375,7 +407,11 @@ def main():
         parser.error("Unknown FINYUPS_MARKET")
     if args.mode not in ("preview", "run"):
         try:
-            print(Research().handle(args.mode, " ".join(args.query), market, dt.datetime.now(zone)))
+            if args.mode in INCOME_COMMANDS:
+                print(Income().handle(args.mode, " ".join(args.query), market, dt.datetime.now(zone),
+                                      budget_value(os.getenv("FINYUPS_MONTHLY_BUDGET",str(DEFAULT_BUDGET)))))
+            else:
+                print(Research().handle(args.mode, " ".join(args.query), market, dt.datetime.now(zone)))
         except ResearchError as exc:
             parser.exit(2, str(exc)+"\n")
         return

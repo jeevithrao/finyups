@@ -1,5 +1,5 @@
 # FinYups
-Private financial intelligence bot — Phase 2 research foundation (v0.2).
+Private financial intelligence bot — Phase 3 income intelligence foundation (v0.3).
 
 ## What works
 - Morning (08:00), evening (18:00) and Sunday weekly (19:00) briefings in Asia/Kolkata, including weekends, while the bot process runs.
@@ -94,5 +94,36 @@ References:
 
 **Coverage limits:** Global catalog access does not guarantee historical price, ETF, fund or exchange entitlement. Price metrics exclude dividends, fees, taxes and inflation. No universal bond lookup, bond price feed, audited valuation, individual company fundamentals outside available SEC USD US-GAAP facts, or full total-return series. User portfolios not implemented. No paid subscription is purchased or required to use news or the manual bond calculator.
 
+## Phase 3: income intelligence and affordability
+Telegram stores a monthly scenario budget per user; default INR 900 is an illustrative assumption, not a known user contribution. Change it with `/budget 750`. CLI uses FINYUPS_MONTHLY_BUDGET (default 900).
+
+```powershell
+$env:FINYUPS_MONTHLY_BUDGET = "900"
+python finyups.py incomeplan 6 5 reinvest
+python finyups.py target 1000 6
+python finyups.py dividends AAPL@XNGS
+python finyups.py screen "AAPL@XNGS, MSFT@XNGS"
+python finyups.py discover
+# Principal in INR; user-assumed FX INR/USD, FX markup %, fixed funding cost INR
+python finyups.py fees compare_us 500 90 1.5 50
+# Illustrative budget fit: exact listing, broker ID, FX assumptions
+python finyups.py afford AAPL@XNGS groww_us 90 1.5 50
+python finyups.py afford INFY@XNSE groww_in_nse 1 0 0
+```
+
+Telegram has the same commands with a slash, plus /budget. /discover uses a **small configurable sample universe** (universe.json, or FINYUPS_UNIVERSE); it is not a whole-market screener or recommendation list. /screen analyzes up to four user-specified candidates; unavailable candidates remain visible, sorted by reported trailing yield only, not safety or overall suitability. API rate limits and regional support can constrain results.
+
+**Income methodology**
+- Ex-date distribution amounts, not payment dates or received income. Trailing gross yield is the sum of reported distributions divided by the latest eligible daily close. No claim of full event coverage; if empty, no zero yield is assumed.
+- Dividend response must match exchange, currency and symbol. Split endpoint must verify listing; if split history is unavailable or any split is observed during the lookback, aggregate per-share yields and pattern scores are withheld rather than guessing adjustment.
+- Pattern score only where three previous 12-month windows have positive observed events and sufficient price history. 60 points for all three observed windows; each of two transitions earns 20 for non-declining distribution, 10 for decline of at most 20%, otherwise 0. This is an arbitrary **historical pattern indicator**, not dividend sustainability or a buy rating. SEC annual cash payout, operating cash flow and simple FCF coverage are displayed separately when issuer and period can be verified. Distributions and price risk are not combined into an unsupported safety score.
+- Scenario projections use user-selected yield and fixed monthly contributions; optional reinvestment, constant assumed value and monthly payouts; taxes, losses, fees and inflation excluded. They do not predict investment returns.
+
+**Broker cost methodology**
+- Fee snapshots checked January 1, 2027: Groww India NSE/BSE equity delivery, Groww US standard stocks, Vested Basic standard US-listed securities. Sources: https://groww.in/pricing, https://groww.in/help/stocks/sx-demat-account/how-much-does-groww-charge-for-stocks-1, https://groww.in/pricing/us-stocks, https://groww.in/help/us-stocks/us-stocks-investing/who-owns-the-shares--47, https://support.vestedfinance.com/portal/en/kb/articles/is-there-any-commission-on-trading-us-securities-on-vested.
+- Buy-side modeled costs only, not a total-cost or broker ranking: India schedule includes published brokerage cap and listed buy charges, with rounding omitted; US schedule includes published brokerage, Groww GST, and user-entered FX markup/funding fee. US regulatory/tax details for Vested, bank fees not entered, withdrawals and all sell fees are excluded. Re-check official pricing and actual contract note before relying on estimates.
+- /afford uses observed daily close, whole-share INR delivery scenario (one-share lot assumed), or Groww US fractional scenario ($1 minimum assumption). Broker-specific eligibility, precise share increments, actual price, remittance minimum, fees and account availability **not verified**. Vested minimum order unverified; only modeled fee comparison supported. No executable order.
+- The model supports new broker profiles through code/config changes; no broker account connection or order automation.
+
 ## Next phases
-See ROADMAP.md. Income sustainability, dividend history and total-return data, global fundamentals, actual bond lookup, broker affordability, portfolio import, automated event alerts, cross-source story clustering, and hosted deployment are planned.
+See ROADMAP.md. Comprehensive global income screen, total-return data, individual bond lookup, wider fundamentals and valuation, portfolio import, automated event alerts, related-story clustering, full broker/tax cost coverage and hosted deployment are planned.

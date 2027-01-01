@@ -16,7 +16,8 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Search and asset-specific reports; compare peers, benchmarks and like-for-like periods. INR returns versus local currency. No invented missing metrics.
 - Global region adapters; exchange sessions, calendars, currency, stale quote labels.
 
-## Phase 3 — investment intelligence
+## Phase 3 — investment intelligence (initial implementation)
+- Implemented: persisted scenario budget, income and capital-target scenarios, source-linked trailing distribution history with split checks, historical pattern indicator, SEC FY dividend coverage, explicit candidate comparison and configurable discovery universe, partial broker buy-cost and affordability models. Remaining items below are not yet complete.
 - Income distributions and sustainability; distinguish coupon, YTM, distributions, realised income and capital appreciation.
 - Budget and all-in fee feasibility, broker coverage and minimum purchase requirements.
 - Evidence-based multidimensional scores; suppress scores if critical data missing.

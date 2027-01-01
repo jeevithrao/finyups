@@ -345,7 +345,9 @@ class SEC:
 
 FLOW_TAGS={"Revenue":("RevenueFromContractWithCustomerExcludingAssessedTax","Revenues","SalesRevenueNet"),
            "Net income":("NetIncomeLoss","ProfitLoss"),
-           "Operating cash flow":("NetCashProvidedByUsedInOperatingActivities",)}
+           "Operating cash flow":("NetCashProvidedByUsedInOperatingActivities",),
+           "Cash dividends paid":("PaymentsOfDividends","PaymentsOfDividendsCommonStock"),
+           "Capital expenditure":("PaymentsToAcquirePropertyPlantAndEquipment",)}
 STOCK_TAGS={"Assets":("Assets",),"Liabilities":("Liabilities",),"Equity":("StockholdersEquity",),
             "Cash":("CashAndCashEquivalentsAtCarryingValue",)}
 def annual_facts(payload, today):
@@ -366,7 +368,7 @@ def annual_facts(payload, today):
                 continue
         return result
     # Use an annual income statement and never join different fiscal year ends.
-    anchor=[r for tags in FLOW_TAGS.values() for tag in tags for r in rows(tag,True)]
+    anchor=[r for name in ("Revenue","Net income","Operating cash flow") for tag in FLOW_TAGS[name] for r in rows(tag,True)]
     if not anchor:
         raise ResearchError("No comparable USD annual US-GAAP facts found in the SEC filing dataset.")
     year_end=max(r[0] for r in anchor)
