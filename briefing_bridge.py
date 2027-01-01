@@ -93,12 +93,12 @@ class Bridge:
         if len(payload)>65536:
             raise BridgeError(f"Cloud bridge response too large on {route}.")
         try:
-            return json.loads(payload) if data is None or route=="/bridge/v1/notify" else None
+            return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate") else None
         except (ValueError,UnicodeError):
             raise BridgeError(f"Cloud bridge invalid response on {route}.") from None
 
     def request(self, route, data=None):
-        if route not in ("/bridge/v1/settings","/bridge/v1/briefing","/bridge/v1/notify"):
+        if route not in ("/bridge/v1/settings","/bridge/v1/briefing","/bridge/v1/notify","/bridge/v1/evaluate"):
             raise BridgeError("Unknown bridge route.")
         if self.opener is None:
             return self.curl_request(route,data)
@@ -108,7 +108,7 @@ class Bridge:
             with self.opener.open(req, timeout=15) as res:
                 payload = res.read(65537)
                 if len(payload)>65536: raise ValueError("Response too large")
-                return json.loads(payload) if data is None or route=="/bridge/v1/notify" else None
+                return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate") else None
         except urllib.error.HTTPError as exc:
             marker = exc.headers.get("X-FinYups-Bridge-Result") if exc.headers else None
             raise self.http_error(exc.code,route,marker) from None
@@ -141,6 +141,11 @@ class Bridge:
         return settings
     def snapshot(self, chat, text):
         self.request("/bridge/v1/briefing", {"chat":str(chat),"body":text[:3700]})
+    def evaluate(self, chat):
+        result = self.request("/bridge/v1/evaluate", {"chat":str(chat)})
+        if result in ({"state":"none"},{"state":"scored"},{"state":"pending"},{"state":"paused"}):
+            return result["state"]
+        raise BridgeError("Cloud forecast evaluation result unconfirmed.")
     def notify(self, chat, text):
         result=self.request("/bridge/v1/notify", {"chat":str(chat),"body":text[:3700]})
         if result=={"delivered":True,"paused":False}: return True

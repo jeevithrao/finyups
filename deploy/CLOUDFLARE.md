@@ -90,3 +90,36 @@ The bridge fails closed if secrets/config are partially set, the allowlists diff
 - Cloud /research and /compare cover recent price-only performance, exact listing checks and shared dates, not total return, INR conversion, full fundamentals, bonds or the advanced local report.
 - Full portfolio persistence, prediction journal, automated evaluation and dashboard synchronization are not migrated. No money is traded.
 - Local Node tests exercise real SQLite with a D1-compatible adapter and mocked external calls; live Workers deployment, free CPU headroom and credentials must be verified on your account. The webhook uses attempt-once message claims to avoid repeating mutations; a failed response may require resending the command.
+
+
+## Phase 11 upgrade (existing deployments)
+
+From the existing checkout, keep the existing ignored `cloudflare/wrangler.toml` and all secrets.
+Run:
+
+```powershell
+git pull
+cd cloudflare
+npx --yes wrangler@4 d1 migrations apply finyups --remote
+npx --yes wrangler@4 deploy
+```
+
+Do not recreate the database or reinstall the webhook. Migration 0002 adds tables without changing existing profiles, watches or briefings. Before deployment, the scheduled evaluation route may return 404; briefing delivery remains independent. After deployment, use `/help` in the private bot.
+
+Practice with illustrative inputs (not current quotes or recommendations):
+
+```
+/buy paper AAPL@XNGS 0.1 200 USD 85 0
+/portfolio paper
+/transactions paper
+/sell paper AAPL@XNGS 0.05 210 USD 85 0
+/portfolio paper
+```
+
+Fields: book, exact listing identifier (user-entered, not verified), quantity, unit price, currency, INR per currency unit (1 for INR), fees in INR. Record trades in chronological execution order; cloud entries use record time, do not allow backdating. Latest active entry can be voided with `/undo paper ID` using the actual ID from transaction history. No order is placed, and the practice book does not simulate cash. A book is capped at 200 entries, including voids. FIFO figures use manual FX and fees and exclude tax, dividends and live valuations. The local SQLite portfolio is separate; nothing is imported.
+
+Use `/forecast AAPL@XNGS 7` (only if exact listing price entitlement exists) and `/forecasts`. The cloud lab records a flat price baseline and a capped trailing log trend; target is 7 or 30 calendar days from issuance UTC. It uses at least 21 recent completed daily observations, with the current UTC date excluded. Outcome is the first available completed close at/after target (up to seven days later), with matching listing/currency and a baseline revision check. Missing or changed data is never scored as zero. Absolute percentage error is relative to actual price; candidate values are frozen. The last 30 scored records are filtered to non-overlapping observations and only at least ten matching listing/horizon/currency outcomes with >10% improvement in error can switch from flat to drift. This is model selection, not a trained neural model, and is not evidence of profitability. There is no auto-renewal in cloud beta. Up to 12 pending and 500 total records per private chat; evaluations retry at most once per record per UTC day until 90 days after target, then remain visible as expired.
+
+Existing GitHub schedule checks one due forecast per unpaused chat per run, after attempting the news delivery. If no forecast is eligible it uses no market provider requests. `/evaluate` can check manually. The provider must support the requested history length (up to 100 observations); missing coverage or revised prices may prevent scoring. /forecasts shows results. Existing local tools remain independent.
+
+Run `node --test cloudflare/worker.test.mjs` using Node 24+ to test the D1-compatible SQLite fixture locally. This does not validate actual Cloudflare CPU quotas, market entitlements or Telegram delivery.

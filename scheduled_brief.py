@@ -1,6 +1,6 @@
 """Stateless general briefings for a short-lived scheduled runner.
 
-No polling, personal data, database uploads, or forecast state are involved.
+No polling or database uploads. The authenticated Worker can check stored forecast outcomes.
 """
 import argparse
 import datetime as dt
@@ -44,7 +44,7 @@ def briefing(news, market, label, now, watches=()):
     message = render(selected, failed, now, market, label, len(news.sources), watches)
     return message, len(news.sources)-len(failed), len(news.sources)
 
-def deliver(news, telegram, chats, market, label, now, bridge=None):
+def deliver(news, telegram, chats, market, label, now, bridge=None, evaluate=False):
     # Validate all recipients before sending. Never poll or consume bot updates.
     if not bridge:
         for chat in sorted(chats):
@@ -79,6 +79,14 @@ def deliver(news, telegram, chats, market, label, now, bridge=None):
             failed += 1
         except Exception:
             failed += 1
+        if bridge and evaluate:
+            try:
+                state = bridge.evaluate(chat)
+                print(f"Forecast evaluation: {state}.")
+            except BridgeError as exc:
+                print(str(exc))  # Briefing delivery remains independent of evaluation.
+            except Exception:
+                print("Forecast evaluation unavailable.")
     print(f"Feeds responding: {healthy}/{total}. Private deliveries: {len(chats)-failed-skipped}/{len(chats)}. Paused: {skipped}. Cache failures: {cache_failed}.")
     return 1 if failed or cache_failed or not healthy else 0
 
@@ -99,7 +107,7 @@ def main():
             return 0 if healthy else 1
         label = label_for(os.getenv("GITHUB_EVENT_NAME", ""), os.getenv("FINYUPS_CRON", ""))
         token, chats, market = settings(os.environ)
-        return deliver(news, Telegram(token), chats, market, label, now, Bridge.from_env(os.environ))
+        return deliver(news, Telegram(token), chats, market, label, now, Bridge.from_env(os.environ), evaluate=True)
     except (BridgeError, BridgeConfigError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

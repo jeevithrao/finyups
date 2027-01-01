@@ -70,3 +70,20 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(bridge.notify(5,"message"),expected)
         with patch.object(bridge,"request",return_value={}):
             with self.assertRaises(BridgeError):bridge.notify(5,"message")
+
+    def test_forecast_evaluation_independent_of_delivery(self):
+        bridge=Bridge("https://a.b.workers.dev","a"*40)
+        payload={"chats":["5","7"],"profiles":[{"chat":"5","market":"india","paused":1}],"watches":[]}
+        with patch.object(bridge,"request",return_value=payload), patch.object(bridge,"notify",return_value=True) as notify, patch.object(bridge,"evaluate",side_effect=BridgeError("unavailable")) as evaluate:
+            with patch("builtins.print"):
+                self.assertEqual(deliver(FakeNews(),FakeTelegram(),{5,7},"global","manual",NOW,bridge,evaluate=True),0)
+            notify.assert_called_once()
+            evaluate.assert_called_once_with(7)
+
+    def test_forecast_result_verified(self):
+        bridge=Bridge("https://a.b.workers.dev","a"*40)
+        with patch.object(bridge,"request",return_value={"state":"scored"}) as request:
+            self.assertEqual(bridge.evaluate(5),"scored")
+            request.assert_called_once_with("/bridge/v1/evaluate",{"chat":"5"})
+        with patch.object(bridge,"request",return_value={"state":"unknown"}):
+            with self.assertRaises(BridgeError):bridge.evaluate(5)

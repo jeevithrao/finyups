@@ -2,11 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {handler, listings, chooseListing, priceRows, report} from "./worker.mjs";
+import {handler, listings, chooseListing, priceRows, report, command} from "./worker.mjs";
 const secret="a".repeat(40), bridge="b".repeat(40);
 function testEnv(){
   const db=new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("./migrations/0001_initial.sql",import.meta.url),"utf8"));
+  db.exec(readFileSync(new URL("./migrations/0002_portfolio_forecasts.sql",import.meta.url),"utf8"));
   return {TELEGRAM_CHAT_IDS:"123",TELEGRAM_BOT_TOKEN:"123:fixture",TELEGRAM_WEBHOOK_SECRET:secret,BRIEFING_BRIDGE_SECRET:bridge,TWELVEDATA_API_KEY:"fixture",
     DB:{prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}},async first(){return db.prepare(sql).get(...args)||null},async run(){return {meta:{changes:db.prepare(sql).run(...args).changes}}}}}}}}};
 }
@@ -82,4 +83,79 @@ test("bridge sends only verified private notifications, respects pause",async()=
   await env.DB.prepare("INSERT INTO profiles(chat,paused) VALUES(?,1)").bind("123").run();
   assert.deepEqual(await (await handler(notify("123"),env,f)).json(),{delivered:false,paused:true});
   assert.equal(sent.length,1);
+});
+
+
+import {forecastCommand,evaluateOne,selectModel,outcome,disjoint} from "./forecast.mjs";
+test("manual books, FIFO fee accounting, oversell, isolation and void",async()=>{
+  const env=testEnv();
+  assert.match(await command(env,"123","/buy real AAPL@XNGS 2 100 USD 80 10"),/Recorded/);
+  assert.match(await command(env,"123","/buy real AAPL@XNGS 1 120 USD 80 0"),/Recorded/);
+  assert.match(await command(env,"123","/sell real AAPL@XNGS 2.5 150 USD 80 20"),/Recorded/);
+  const report=await command(env,"123","/portfolio real");
+  assert.match(report,/Remaining FIFO cost: ₹4800.00/);
+  assert.match(report,/Realized P\/L after entered fees: ₹9170.00/);
+  assert.match(report,/0.5 units/);
+  assert.match(await command(env,"123","/sell real AAPL@XNGS 1 150 USD 80 0"),/Not recorded/);
+  assert.match(await command(env,"123","/buy real AAPL@XNGS 1 100 INR 1 0"),/Not recorded/);
+  assert.match(await command(env,"123","/buy real INFY@XNSE 1 100 INR 2 0"),/Invalid/);
+  assert.match(await command(env,"123","/portfolio paper"),/No open holdings/);
+  assert.match(await command(env,"456","/portfolio real"),/No open holdings/);
+  assert.match(await command(env,"123","/undo real 1"),/No change/);
+  assert.match(await command(env,"123","/undo real 3"),/voided/);
+  assert.match(await command(env,"123","/portfolio real"),/Remaining FIFO cost: ₹25610.00/);
+  assert.match(await command(env,"123","/transactions real"),/#3 VOID/);
+});
+test("portfolio atomic concurrent sell guard and webhook deduplication",async()=>{
+  const env=testEnv();
+  const f=async()=>Response.json({ok:true});
+  await handler(update(20,"/buy paper INFY@XNSE 1 100 INR 1 0"),env,f);
+  await handler(update(20,"/buy paper INFY@XNSE 1 100 INR 1 0"),env,f);
+  const sells=await Promise.all([command(env,"123","/sell paper INFY@XNSE 1 100 INR 1 0"),command(env,"123","/sell paper INFY@XNSE 1 100 INR 1 0")]);
+  assert.equal(sells.filter(x=>x.startsWith("Recorded")).length,1);
+});
+function sampleHistory(){
+  const rows=new Map();
+  for(let n=1;n<=31;n++)rows.set("2025-01-"+String(n).padStart(2,"0"),100+n);
+  return {item:{ref:"AAPL@XNGS",currency:"USD"},rows};
+}
+test("forecast freezes both candidates, scores first eligible close once, isolates chats",async()=>{
+  const env=testEnv(), now=new Date("2025-02-01T12:00:00Z");
+  const initial=sampleHistory(),load=async()=>initial;
+  assert.match(await forecastCommand(env,"123","forecast","AAPL@XNGS 7",load,now),/Selected: flat/);
+  assert.match(await forecastCommand(env,"123","forecast","AAPL@XNGS 7",load,now),/Already recorded/);
+  assert.match(await forecastCommand(env,"456","forecasts","",load,now),/No forecasts/);
+  assert.equal((await evaluateOne(env,"123",load,new Date("2025-02-08T12:00:00Z"))).state,"none");
+  initial.rows.set("2025-02-07",135);
+  initial.rows.set("2025-02-10",140);
+  initial.rows.set("2025-02-11",150);
+  const after=new Date("2025-02-11T12:00:00Z");
+  assert.equal((await evaluateOne(env,"123",load,after)).state,"scored");
+  assert.equal((await evaluateOne(env,"123",load,after)).state,"none");
+  const log=await forecastCommand(env,"123","forecasts","",load,after);
+  assert.match(log,/actual 140.00 \(2025-02-10\)/);
+  assert.match(log,/error 6.43%/);
+  assert.match(log,/drift error/);
+});
+test("forecast selection requires enough completed outcomes, rejects changed baseline and long gaps",()=>{
+  const rows=Array.from({length:10},()=>({flat:100,drift:110,actual:110}));
+  assert.equal(selectModel(rows.slice(0,9)),"flat");
+  assert.equal(selectModel(rows),"drift");
+  const overlapping=rows.map((r,i)=>({...r,baseline_day:"2025-01-01",actual_day:"2025-01-"+String(i+10)}));
+  assert.equal(disjoint(overlapping).length,1);
+  assert.equal(selectModel(disjoint(overlapping)),"flat");
+  const history=sampleHistory();
+  const r={listing:"AAPL@XNGS",currency:"USD",baseline_day:"2025-01-31",baseline:200,target_day:"2025-02-08"};
+  assert.match(outcome(r,history,"2025-02-20").note,/revised/);
+  history.rows.set("2025-02-19",155);
+  assert.match(outcome({...r,baseline:131},history,"2025-02-20").note,/gap/);
+});
+test("scheduled evaluation authenticated, allowlisted, respects pause and does not fetch without due forecasts",async()=>{
+  const env=testEnv(),f=async()=>{throw Error("unexpected fetch")};
+  const req=(chat,key=bridge)=>new Request("https://fixture.workers.dev/bridge/v1/evaluate",{method:"POST",headers:{"X-FinYups-Bridge-Secret":key},body:JSON.stringify({chat})});
+  assert.equal((await handler(req("123","bad"),env,f)).status,403);
+  assert.equal((await handler(req("456"),env,f)).status,400);
+  assert.deepEqual(await (await handler(req("123"),env,f)).json(),{state:"none"});
+  await command(env,"123","/pause");
+  assert.deepEqual(await (await handler(req("123"),env,f)).json(),{state:"paused"});
 });

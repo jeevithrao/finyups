@@ -57,5 +57,11 @@ General global market intelligence first, with adaptive personalisation. India-r
 - Authenticated private Telegram webhook, D1 profile/watch/budget/pause persistence and cached briefings, exact-listing search, recent daily history and common-date price comparison; optional authenticated GitHub briefing bridge.
 - Pending: live free-tier tests, advanced portfolio and forecast state migration, automated forecast evaluation, dashboard synchronization and research parity. Existing local Python features remain intact.
 
+## Phase 11 — persistent cloud portfolio and forecast lab (implemented; deployment pending)
+- New additive D1 migration: isolated real/paper manual trades, INR cash-flow and FIFO accounting, latest-entry voiding, atomic share balance protection; no live prices, paper cash balances, income ledger or local database import.
+- Experimental 7/30-calendar-day price-level forecasts: no-change and capped recent drift estimates saved before outcomes, conservative completed-close matching, baseline revision checks, actual and error journal. Select drift only after at least 10 non-overlapping matching past scores and >10% improvement in mean absolute percentage error; no learned predictive edge assumed. Cloud model differs from the more advanced local engine.
+- Existing GitHub briefing workflow now checks at most one due outcome per unpaused chat per run. Provider outages or missing target prices remain unscored; daily news delivery is independent. No automatic forecast renewal or automatic orders.
+- Added close range and maximum observed close drawdown to cloud price reports. Advanced fundamentals, bonds, income reports, hosted dashboard/authentication, local data import and portfolio-aware briefings remain pending.
+
 ## Acceptance gates
 Tests use fixtures and explicit timestamps; external provider integration tests separate from unit tests. Compare calculations against known references. Show source provenance, age, data omissions and fee assumptions in reports. Do not claim regulatory compliance without review. Paid data coverage and applicable redistribution rights must be verified before rollout.

@@ -1,3 +1,5 @@
+import {ledgerCommand} from "./ledger.mjs";
+import {forecastCommand,evaluateOne} from "./forecast.mjs";
 const MARKETS = ["global","india","us","uk","europe","japan","hongkong","singapore","canada"];
 const COUNTRIES = {india:["India"],us:["United States"],uk:["United Kingdom"],europe:["Germany","France","Netherlands","Italy","Spain","Switzerland","Belgium"],japan:["Japan"],hongkong:["Hong Kong"],singapore:["Singapore"],canada:["Canada"]};
 const HELP = [
@@ -10,7 +12,12 @@ const HELP = [
   "/watch keyword, /unwatch keyword, /watchlist",
   "/budget [INR], /settings",
   "/pause, /resume — cloud briefings (only after GitHub bridge is connected)",
-  "The full portfolio, fundamentals, income tools and forecast lab remain in the local app. No orders placed."
+  "/portfolio [real|paper] — manual holdings, cost and realized P/L",
+  "/buy paper AAPL@XNGS 0.1 200 USD 85 0 — example practice entry",
+  "/sell — same fields as buy; quantity, price, currency, INR FX, INR fees",
+  "/transactions [real|paper], /undo real ID — latest trade correction",
+  "/forecast TICKER@MIC 7|30, /forecasts, /evaluate — experimental price forecast lab",
+  "Start with /search, then /research. Paper entries are practice; no orders placed. Advanced research, income and portfolio tools remain in the local app."
 ].join("\n");
 
 const response = (body, status=200) => new Response(body,{status,headers:{"Cache-Control":"no-store","Content-Type":"text/plain; charset=utf-8"}});
@@ -92,17 +99,17 @@ function priceRows(data,item) {
   if(!item.currency||clean(meta.currency).toUpperCase()!==item.currency.toUpperCase()) throw Error("Wrong currency");
   if(!Array.isArray(data.values)) throw Error("Missing values");
   const rows=new Map();
-  for(const x of data.values.slice(0,40)) {
+  for(const x of data.values.slice(0,100)) {
     const date=String(x.datetime||""), close=Number(x.close);
     if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date<new Date().toISOString().slice(0,10)&&Number.isFinite(close)&&close>0) rows.set(date,close);
   }
   return rows;
 }
 const pct=(a,b)=>((b/a-1)*100).toFixed(2)+"%";
-async function history(env,ref,fetcher) {
+async function history(env,ref,fetcher,outputsize=31) {
   const ticker=ref.split("@")[0];
   const item=chooseListing(listings(await marketData(env,"symbol_search",{symbol:ticker,outputsize:50},fetcher)),ref);
-  const data=await marketData(env,"time_series",{symbol:item.symbol,...(item.mic?{mic_code:item.mic}:{exchange:item.exchange}),interval:"1day",outputsize:31,adjust:"splits"},fetcher);
+  const data=await marketData(env,"time_series",{symbol:item.symbol,...(item.mic?{mic_code:item.mic}:{exchange:item.exchange}),interval:"1day",outputsize,adjust:"splits"},fetcher);
   return {item,rows:priceRows(data,item)};
 }
 function report(a,b=null) {
@@ -110,13 +117,18 @@ function report(a,b=null) {
   if(dates.length<2) return "Not enough verified completed daily observations for this report.";
   const start=dates[0],end=dates.at(-1);
   const summary=x=>{const first=x.rows.get(start),last=x.rows.get(end);
-    return x.item.ref+" · "+x.item.currency+"\n"+first.toFixed(2)+" → "+last.toFixed(2)+" · "+pct(first,last);};
+    let peak=first,drawdown=0,min=first,max=first;
+    for(const d of dates){const close=x.rows.get(d);peak=Math.max(peak,close);drawdown=Math.min(drawdown,close/peak-1);min=Math.min(min,close);max=Math.max(max,close);}
+    return x.item.ref+" · "+x.item.currency+"\n"+first.toFixed(2)+" → "+last.toFixed(2)+" · "+pct(first,last)
+      +"\nSample close range: "+min.toFixed(2)+"–"+max.toFixed(2)+" · maximum close drawdown "+(drawdown*100).toFixed(2)+"%";};
   return ["Recent daily price report",start+" to "+end+" · "+dates.length+" shared observations",summary(a),...(b?[summary(b)]:[]),
     "Price-only; local currencies, not total returns or INR conversions. Recent sample, not live quote; exact market entitlement applies. Source: Twelve Data."].join("\n\n");
 }
 async function command(env,chat,text,fetcher=fetch) {
   const [cmd,arg]=parseCommand(text);
   if(cmd==="start"||cmd==="help") return HELP;
+  if(["buy","sell","portfolio","transactions","undo"].includes(cmd))return ledgerCommand(env,chat,cmd,arg);
+  if(["forecast","forecasts","evaluate"].includes(cmd))return forecastCommand(env,chat,cmd,arg,(ref,size)=>history(env,ref,fetcher,size));
   const p=await profile(env,chat), focus=p.market||"global";
   if(cmd==="settings") return "Market: "+focus+"\nMonthly illustrative budget: INR "+p.budget+"\nCloud schedule preference: "+(p.paused?"paused":"enabled")+" (requires GitHub bridge)";
   if(cmd==="market"){
@@ -187,6 +199,12 @@ async function bridge(request,env,path,fetcher=fetch) {
     if(!ids.has(String(data.chat))||typeof data.body!=="string"||!data.body||data.body.length>3900)return response("Invalid",400);
     await run(env,"INSERT INTO briefings(chat,body,updated_at) VALUES(?,?,?) ON CONFLICT(chat) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",String(data.chat),data.body,new Date().toISOString());
     return response("OK");
+  }
+  if(path==="/bridge/v1/evaluate"&&request.method==="POST"){
+    const data=await body(request),chat=String(data.chat);
+    if(!ids.has(chat))return response("Invalid",400);
+    if((await profile(env,chat)).paused)return json({state:"paused"});
+    return json(await evaluateOne(env,chat,(ref,size)=>history(env,ref,fetcher,size)));
   }
   if(path==="/bridge/v1/notify"&&request.method==="POST"){
     const data=await body(request),chat=String(data.chat);
