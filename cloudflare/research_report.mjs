@@ -2,7 +2,7 @@ const day=()=>new Date().toISOString().slice(0,10);
 const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const pct=n=>(n*100).toFixed(2)+'%';
 const label=s=>String(s||'').slice(0,90);
-function report(a,b=null,window=null){
+function report(a,b=null,window=null,converted=false){
   let dates=[...a.rows.keys()].filter(d=>!b||b.rows.has(d)).sort();
   if(dates.length<2)return 'Not enough verified completed daily observations for this report.';
   const end=dates.at(-1);
@@ -33,7 +33,7 @@ function report(a,b=null,window=null){
   return ['Daily price research',start+' to '+end+' · '+dates.length+' '+(b?'shared ':'')+'observations',requested,
     ...(age>7?['Caution: latest observation is '+age+' calendar days old; data may be stale.']:[]),
     summary(a),...(b?[summary(b),relative]:[]),
-    'Price-only, split-adjusted request; no dividends, FX, fees, fundamentals, coupons or live quote. Intervals may span multiple days; variability is not annualized. Source: Twelve Data. Report depends on exact market entitlement.',
+    (converted?'INR price-only, converted using matching or preceding FX closes (maximum 7-day gap); no dividends, fees, coupons or live quote.':'Price-only, split-adjusted request; no dividends, FX, fees, fundamentals, coupons or live quote.')+' Intervals may span multiple days; variability is not annualized. Source: Twelve Data. Report depends on exact market entitlement.',
     '/dividends '+a.item.ref+' for reported distributions if accessible; /guide research for explanations.'].join('\n\n');
 }
 function validateCorporate(data,item){
@@ -59,3 +59,34 @@ function dividendReport(data,item,today=day()){
     'Raw provider amounts; splits, coverage and special payouts are not normalized. Trailing yield and future payment estimates withheld. Source: Twelve Data; actual receipt is not verified. /received to record net cash.'].join('\n');
 }
 export {report,dividendReport,shift};
+
+// Only show a trailing reported yield when both listing identity and split
+// history verify, there is a full price lookback, and positive ex-date data exists.
+function verifiedYield(history,distributions,splits,today=day()){
+  const item=history.item,dates=[...history.rows.keys()].filter(d=>d<today).sort(),end=dates.at(-1);
+  if(!end||end<shift(today,-7)||dates[0]>shift(end,-365))throw Error("insufficient close coverage");
+  const start=shift(end,-365);
+  validateCorporate(distributions,item);
+  const m=splits?.meta||{},same=(a,b)=>String(a||"").toUpperCase()===String(b||"").toUpperCase();
+  if(!same(m.symbol,item.symbol)||!(item.mic&&m.mic_code?same(m.mic_code,item.mic):m.exchange&&item.exchange&&same(m.exchange,item.exchange))||(m.currency&&!same(m.currency,item.currency))||!Array.isArray(splits.splits))throw Error("unverified split identity");
+  if(splits.splits.length>1000||!Array.isArray(distributions.dividends)||distributions.dividends.length>1000)throw Error("invalid events");
+  for(const event of splits.splits){
+    const date=String(event.date||"");
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||shift(date,0)!==date||date>=start&&date<=today)throw Error("split detected or malformed");
+  }
+  const events=new Map();
+  for(const event of distributions.dividends){
+    const date=String(event.ex_date||""),v=Number(event.amount);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||shift(date,0)!==date||event.amount===null||event.amount===""||typeof event.amount==="boolean"||!Number.isFinite(v)||v<0)throw Error("bad distribution");
+    if(date<=start||date>end)continue;
+    if(events.has(date)&&events.get(date)!==v)throw Error("conflicting distribution");
+    events.set(date,v);
+  }
+  const sum=[...events.values()].reduce((a,b)=>a+b,0),close=history.rows.get(end);
+  if(!(sum>0)||!Number.isFinite(sum/close))throw Error("no positive events");
+  return ["Trailing reported distribution yield · "+item.ref,start+" to "+end+" · "+events.size+" ex-date records",
+    "Reported gross amount per share/unit: "+sum.toFixed(4)+" "+item.currency,"Completed close: "+close.toFixed(4)+" "+item.currency,
+    "Trailing reported gross yield: "+(sum/close*100).toFixed(2)+"%",
+    "Provider returned no splits in the checked window. Coverage may be incomplete; special distributions, tax, FX, fees and future income are not inferred. This is not a payout schedule, sustainability rating or recommendation. Source: Twelve Data; /filings for supported US issuer cash coverage."].join("\n");
+}
+export {verifiedYield};

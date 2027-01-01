@@ -34,5 +34,6 @@ jobs:
           FINYUPS_MARKET: ${{ vars.FINYUPS_MARKET }}
           FINYUPS_WORKER_URL: ${{ vars.FINYUPS_WORKER_URL }}
           FINYUPS_BRIDGE_SECRET: ${{ secrets.FINYUPS_BRIDGE_SECRET }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           FINYUPS_CRON: ${{ github.event.schedule }}
         run: python scheduled_brief.py

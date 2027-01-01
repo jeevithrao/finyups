@@ -9,6 +9,7 @@ function testEnv(){
   db.exec(readFileSync(new URL("./migrations/0001_initial.sql",import.meta.url),"utf8"));
   db.exec(readFileSync(new URL("./migrations/0002_portfolio_forecasts.sql",import.meta.url),"utf8"));
   db.exec(readFileSync(new URL("./migrations/0003_income_briefings.sql",import.meta.url),"utf8"));
+  db.exec(readFileSync(new URL("./migrations/0004_advanced_cloud.sql",import.meta.url),"utf8"));
   return {TELEGRAM_CHAT_IDS:"123",TELEGRAM_BOT_TOKEN:"123:fixture",TELEGRAM_WEBHOOK_SECRET:secret,BRIEFING_BRIDGE_SECRET:bridge,TWELVEDATA_API_KEY:"fixture",
     DB:{prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}},async first(){return db.prepare(sql).get(...args)||null},async run(){return {meta:{changes:db.prepare(sql).run(...args).changes}}}}}}}}};
 }
@@ -218,4 +219,131 @@ test("cloud dashboard route is authenticated, read-only and chat allowlisted",as
   const res=await (await handler(req("123","real"),env,f)).json();
   assert.match(res.text,/No open holdings/);
   assert.equal(res.section,"real");
+});
+
+import {markPortfolio,parseFX,checkAlert} from "./monitor.mjs";
+import {convertSeries,claimFiling,finishFiling,filingCommand,feeCompare} from "./intelligence.mjs";
+import {renewOne,historical,trackCommand} from "./learning.mjs";
+test("completed-close mark uses prior FX and partial missing FX, validates currency",async()=>{
+  const env=testEnv();
+  await command(env,"123","/buy real AAPL@XNGS 2 100 USD 80 0");
+  const now=new Date("2025-02-01T12:00:00Z");
+  const hist=async()=>({item:{ref:"AAPL@XNGS",currency:"USD"},rows:new Map([["2025-01-30",105],["2025-01-31",110]])});
+  const fx=async()=>new Map([["2025-01-30",82],["2025-02-01",100]]);
+  const out=await markPortfolio(env,"123","real 1",hist,fx,now);
+  assert.match(out,/Marked INR value: ₹18040.00/);
+  assert.match(out,/Unrealized difference: ₹2040.00/);
+  assert.match(await markPortfolio(env,"123","real 1",hist,async()=>new Map(),now),/INR mark\/P&L unavailable/);
+  assert.match(await markPortfolio(env,"456","real 1",hist,fx,now),/No open holdings/);
+  assert.throws(()=>parseFX({meta:{symbol:"INR/USD"},values:[]},"USD",now));
+  assert.equal(convertSeries(await hist(),await fx()).rows.get("2025-01-31"),9020);
+});
+test("one-shot alert ignores prior close, records confirmed delivery once",async()=>{
+  const env=testEnv(),now=new Date("2025-02-01T12:00:00Z");
+  const {alertCommand}=await import("./monitor.mjs");
+  assert.match(await alertCommand(env,"123","alert","AAPL@XNGS USD above 100",now),/Saved/);
+  const sent=[];
+  const notify=async text=>{sent.push(text);return true;};
+  const load=async()=>({item:{ref:"AAPL@XNGS",currency:"USD"},rows:new Map([["2025-01-31",110]])});
+  assert.equal((await checkAlert(env,"123",load,notify,now)).state,"pending");
+  const after=new Date("2025-02-03T12:00:00Z");
+  const load2=async()=>({item:{ref:"AAPL@XNGS",currency:"USD"},rows:new Map([["2025-02-02",120]])});
+  const checks=await Promise.all([checkAlert(env,"123",load2,notify,after),checkAlert(env,"123",load2,notify,after)]);
+  assert.equal(checks.filter(x=>x.state==="sent").length,1);
+  assert.equal(sent.length,1);
+  assert.match(await alertCommand(env,"123","alerts",""),/sent/);
+});
+test("recurring forecast waits for outcome, reissues once, respects stop and ownership",async()=>{
+  const env=testEnv(),now=new Date("2025-02-01T12:00:00Z"),h=sampleHistory(),load=async()=>h;
+  await forecastCommand(env,"123","forecast","AAPL@XNGS 7",load,now);
+  assert.match(await trackCommand(env,"123","forecasttrack","1"),/enabled/);
+  assert.match(await trackCommand(env,"456","forecasttrack","1"),/No matching/);
+  assert.equal((await renewOne(env,"123",load,now)).state,"none");
+  h.rows.set("2025-02-10",140);
+  const after=new Date("2025-02-11T12:00:00Z");
+  assert.equal((await evaluateOne(env,"123",load,after)).state,"scored");
+  assert.equal((await renewOne(env,"123",load,after)).state,"renewed");
+  assert.equal((await renewOne(env,"123",load,after)).state,"none");
+  assert.match(await trackCommand(env,"123","forecaststop","2"),/stopped/);
+  assert.equal((await renewOne(env,"123",load,new Date("2025-06-01T12:00:00Z"))).state,"none");
+  const rows=new Map();for(let i=0;i<100;i++)rows.set(new Date(Date.UTC(2025,0,1+i)).toISOString().slice(0,10),100+i);
+  const bt=historical(rows,7);assert.ok(bt.length>=5);assert.ok(bt.every((x,i)=>!i||x.from>=bt[i-1].to));
+});
+test("SEC annual research queue uses canonical identity, one claim and exact result token",async()=>{
+  const env=testEnv(),resolve=async()=>({ref:"AAPL@XNGS",symbol:"AAPL",country:"United States",exchange:"NASDAQ",type:"Common Stock"});
+  assert.match(await filingCommand(env,"123","AAPL@XNGS",resolve),/queued/);
+  const row=await claimFiling(env,"123");assert.equal(row.ticker,"AAPL");
+  assert.equal(await claimFiling(env,"456"),null);
+  assert.equal(await claimFiling(env,"123"),null);
+  assert.equal(await finishFiling(env,"123",{...row,claimed_at:"fake",state:"ready",text:"Bad"}),false);
+  assert.equal(await finishFiling(env,"123",{...row,state:"ready",text:"Annual fixture"}),true);
+  assert.equal(await filingCommand(env,"123","AAPL@XNGS",resolve),"Annual fixture");
+  assert.match(feeCompare("1000 10 1 0 0 2 0"),/A minus B outlay: ₹0.00/);
+});
+test("hosted dashboard one-use code, session cookie, cross-origin rejection, mutation guard, per-chat backup",async()=>{
+  const env=testEnv(),origin="https://fixture.workers.dev",f=async()=>{throw Error("unexpected network")};
+  await command(env,"456","/buy real OTHER@XNSE 1 100 INR 1 0");
+  const p=await command(env,"123","/dashboard",f,origin),code=p.match(/[a-f0-9]{48}/)[0];
+  const get=await handler(new Request(origin+"/app"),env,f);
+  assert.match(get.headers.get("Content-Security-Policy"),/frame-ancestors 'none'/);
+  assert.match(await get.text(),/one-time code/i);
+  const req=(path,data,cookie="",from=origin)=>new Request(origin+"/app/api/"+path,{method:"POST",headers:{"Origin":from,"Content-Type":"application/json",Cookie:cookie},body:JSON.stringify(data)});
+  assert.equal((await handler(req("read",{section:"real"}),env,f)).status,401);
+  assert.equal((await handler(req("login",{code},"","https://evil.invalid"),env,f)).status,403);
+  const login=await handler(req("login",{code}),env,f);
+  assert.equal(login.status,200);
+  const header=login.headers.get("Set-Cookie"); assert.match(header,/HttpOnly/);assert.match(header,/SameSite=Strict/);assert.match(header,/Secure/);
+  const c=header.split(";")[0];
+  assert.equal((await handler(req("login",{code}),env,f)).status,403);
+  const mutation={command:"/buy paper AAPL@XNGS 1 100 USD 80 0",confirm:true,request_id:"12345678-1234-1234-1234-123456789abc"};
+  assert.equal((await handler(req("command",{...mutation,confirm:false},c),env,f)).status,400);
+  assert.equal((await handler(req("command",mutation,c,"https://evil.invalid"),env,f)).status,403);
+  assert.equal((await handler(req("command",mutation,c),env,f)).status,200);
+  assert.equal((await handler(req("command",mutation,c),env,f)).status,409);
+  const data=await (await handler(req("export",{table:"ledger_trades",offset:0},c),env,f)).json();
+  assert.equal(data.rows.length,1);assert.equal(data.rows[0].listing,"AAPL@XNGS");assert.equal(data.rows[0].chat,undefined);
+  assert.equal((await handler(req("export",{table:"dashboard_sessions"},c),env,f)).status,400);
+  assert.equal((await handler(req("command",{command:"/dashboard"},c),env,f)).status,400);
+  await command(env,"123","/logoutcloud");
+  assert.equal((await handler(req("read",{section:"real"},c),env,f)).status,401);
+});
+test("follow topic and seen-key persistence after verified delivery only",async()=>{
+  const env=testEnv();
+  await command(env,"123","/follow apple");
+  const key="a".repeat(64),headers={"X-FinYups-Bridge-Secret":bridge};
+  const notify=()=>new Request("https://fixture.workers.dev/bridge/v1/notify",{method:"POST",headers,body:JSON.stringify({chat:"123",body:"news",keys:[key],topics:[{term:"apple",title:"Apple update"}]})});
+  const f=async url=>Response.json({ok:true,result:String(url).endsWith("/getChat")?{type:"private"}:{message_id:1}});
+  await handler(notify(),env,f);
+  const data=await (await handler(new Request("https://fixture.workers.dev/bridge/v1/settings",{headers}),env,f)).json();
+  assert.equal(data.seen[0].article,key);assert.equal(data.follows[0].last_title,"Apple update");
+});
+
+import {verifiedYield} from "./research_report.mjs";
+import {Script} from "node:vm";
+test("trailing yield requires full history, verified no splits and positive distributions",()=>{
+  const item={ref:"AAPL@XNGS",symbol:"AAPL",mic:"XNGS",exchange:"NASDAQ",currency:"USD"};
+  const history={item,rows:new Map([["2024-01-01",90],["2025-01-01",100]])};
+  const meta={symbol:"AAPL",mic_code:"XNGS",currency:"USD"};
+  const dist={meta,dividends:[{ex_date:"2024-06-01",amount:"2"}]},splits={meta,splits:[]};
+  assert.match(verifiedYield(history,dist,splits,"2025-01-02"),/yield: 2.00%/);
+  assert.throws(()=>verifiedYield(history,dist,{...splits,splits:[{date:"2024-05-01"}]},"2025-01-02"));
+  assert.throws(()=>verifiedYield(history,{...dist,dividends:[]},splits,"2025-01-02"));
+});
+test("hosted frontend script parses and private content is not served to unauthenticated requests",async()=>{
+  const env=testEnv(),script=await handler(new Request("https://fixture.workers.dev/app/client.js"),env);
+  assert.equal(script.status,200);new Script(await script.text());
+  const html=await handler(new Request("https://fixture.workers.dev/app"),env);
+  assert.match(html.headers.get("Cache-Control"),/no-store/);
+  assert.doesNotMatch(await html.text(),/BRIEFING_BRIDGE_SECRET|TELEGRAM_BOT_TOKEN/);
+});
+
+test("cached portfolio valuation never treats missing or changed units as zero",async()=>{
+  const env=testEnv(),now=new Date("2025-02-01T12:00:00Z");
+  const {valuation}=await import("./monitor.mjs");
+  await command(env,"123","/buy real INFY@XNSE 1 100 INR 1 0");
+  assert.match(await valuation(env,"123","real",now),/Coverage: 0\/1/);
+  await markPortfolio(env,"123","real 1",async()=>({item:{ref:"INFY@XNSE",currency:"INR"},rows:new Map([["2025-01-31",110]])}),async()=>new Map(),now);
+  assert.match(await valuation(env,"123","real",now),/Covered subset value: ₹110.00/);
+  await command(env,"123","/buy real INFY@XNSE 1 100 INR 1 0");
+  assert.match(await valuation(env,"123","real",now),/Coverage: 0\/1/);
 });

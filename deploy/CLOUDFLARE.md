@@ -166,3 +166,44 @@ py -3.12 dashboard.py --cloud
 ```
 
 Enter your Worker HTTPS origin and the existing bridge secret when prompted (not the bot token or webhook secret). Environment variables FINYUPS_WORKER_URL and FINYUPS_BRIDGE_SECRET can also supply values; never paste secrets into chat. The local .env or environment must contain the same Telegram allowlist as the Worker. If multiple private chats are configured, add `--cloud-chat YOUR_CHAT_ID`. Open http://127.0.0.1:8765 and visit Settings → Cloud snapshots. Choose a section and Refresh. Bridge credentials stay in the local Python process, not in frontend JS or browser storage; the existing dashboard session and loopback host restrictions protect the route. This is a read-only point-in-time cloud view, not ongoing sync or remote hosting. Local portfolio edits still affect SQLite only.
+
+
+## Consolidated Phases 13–20 upgrade
+
+One deployment from the existing local repository root (do not recreate D1 or reinstall Telegram webhook):
+
+```powershell
+git pull
+cd cloudflare
+npx --yes wrangler@4 d1 migrations apply finyups --remote
+npx --yes wrangler@4 deploy
+```
+
+Migration 0004 adds tables only, preserving prior history. Apply all pending migrations before deploying; existing ignored wrangler.toml and all five existing Worker secrets remain unchanged. The GitHub Actions workflow works with the old Worker while migration is pending: new optional maintenance endpoints returning 404 are logged without blocking news.
+
+### Private browser workspace
+1. In the private Telegram bot send `/dashboard`.
+2. Open the HTTPS Worker link shown (e.g. https://finyups.jeevithrao.workers.dev/app). Enter the one-time pairing code only on that page. It expires after 10 minutes and is consumed at sign-in. Do not share it or paste it into ChatGPT.
+3. Review holdings, valuation, income, forecasts, alerts, briefing and broker preference. Use a guide or run a supported command. Changes require explicit confirmation and share the same D1 cloud profile as Telegram. Sign out or use `/logoutcloud` to revoke all browser access. Session lasts up to 12 hours; a new connection replaces the previous browser session.
+4. Download private JSON backup in the dashboard. This is a paginated, non-atomic owner export, not an importable or scheduled offsite backup; avoid concurrent edits while saving, store securely.
+
+The local SQLite dashboard remains separate and unchanged. No bridge secret is needed in the hosted browser. HTTPS, same-origin requests, hashed pairing/session tokens, strict HttpOnly cookies, mutation claims, chat allowlist and plain text rendering are enforced. This is a private single-profile beta, not publicly open signup or a security certification.
+
+### Commands
+- `/mark real 1`, `/valuation real` — completed-close mark per holding and cached INR coverage. Mark assumes quantities already reflect splits; no live tick, exit charges or automatic corporate-action correction. An idle scheduled slot refreshes one real holding when forecast/alert work does not consume market requests. Incomplete or stale coverage stays explicit.
+- `/alert TICKER@MIC USD above 200`, `/alerts`, `/unalert ID` — illustrative threshold; one eligible rule checked per scheduled slot, once per rule per UTC day. Only completed closes dated no earlier than rule creation can trigger; matching is one-shot, recorded before delivery, and ambiguous delivery remains visible. Not intraday or guaranteed alert timing.
+- `/research REF 90`, `/compare REF, OTHER 90`, `/compareinr REF, OTHER 90` — price-only history, FX closes on/before price date within seven days.
+- `/filings REF` — request US common-stock Nasdaq/NYSE annual facts through GitHub. Optional GitHub Actions secret SEC_USER_AGENT must contain your real contact identity/email as required for SEC access. If absent or provider refuses, report says unavailable. Check again after scheduled workflow. No new secret needed for other features.
+- `/yield REF` — optional corporate-action endpoint; reported gross trailing yield only with verified identity, full price lookback, positive reported payments and no detected split. Do not buy a plan to make it work. `/dividends` gives raw reported ex-date events if available; no payout guarantee.
+- `/discover keyword`, `/screen REF, OTHER`, `/incomecheck REF 5 0 whole` — filtered listing discovery, budget fit and explicit hypothetical yield scenario. Not ranked investments or actual payout/eligibility. `/bondlookup` links to public official sources; `/bond` calculates from user-entered terms.
+- `/forecasttrack ID`, `/forecaststop ID`, `/forecasttracks`, `/accuracy`, `/backtest REF 7` — opt-in renewal after completed or expired prior record. Historical diagnostic uses non-overlapping simulated origin/target windows over up to 100 closes; no trading performance claim. A stop may not cancel already in-flight work.
+- `/follow topic`, `/follows`, `/unfollow topic` — prioritize new keyword matches; earlier matched headlines are heuristic context, not confirmation of same event. Recent confirmed headline hashes suppress repeats; general coverage remains.
+- `/broker groww`, `/comparefees 1000 5 0.5 0 20 0 1` — user-entered buy-cost scenarios, no broker account access. `/status` checks stored state without provider requests.
+
+All examples are illustrative inputs. Existing briefings continue to send before optional forecast/alert/filing work. Optional maintenance has a best-effort time cap and one eligible item of each kind per scheduled run; alerts, renewal and marks may be delayed by quotas or scheduler timing. No need to keep a laptop running. Cloudflare Free Worker CPU is limited (https://developers.cloudflare.com/workers/platform/limits/); request caps are conservative but actual CPU/credits must be monitored. No paid product added.
+
+### Recovery
+D1 production databases have automatic Time Travel at no extra cost with seven-day retention on Workers Free (https://developers.cloudflare.com/d1/reference/time-travel/). Check actual database version and retention via `npx --yes wrangler@4 d1 info finyups`. Do not run a restore casually: restoring changes all database state, including dashboard sessions, and is a separate operator decision. For a longer private backup use the owner JSON export or manually export with Wrangler to your local secure location; never commit a database or export to GitHub. Independent long-term scheduled offsite backup is not configured.
+
+### Verification
+`node --test cloudflare/worker.test.mjs` and `python -m unittest discover -s tests -q` exercise the migration, private access, forecast and alert logic, data checks and security controls with fixtures. CI also runs browser smoke checks including a synthetic HTTPS hosted dashboard with a temporary test certificate. For real deployment, test /help, /status, /dashboard and a paper command, then trigger the daily GitHub workflow manually once. Confirm no duplicated primary news or private data in logs.

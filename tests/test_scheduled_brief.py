@@ -99,3 +99,15 @@ class ScheduledTests(unittest.TestCase):
         text,_,_=briefing(Personal(),"global","morning",NOW)
         self.assertIn("no portfolio required",text)
         self.assertNotIn("Holding ticker match",text)
+
+    def test_followed_news_and_seen_exclusion(self):
+        news=FakeNews()
+        article=news.collect()[0][0]
+        msg,_,_,keys,topics=briefing(news,"india","morning",NOW,follows={"company":"Earlier company headline"},detail=True)
+        self.assertIn("Followed topic: company",msg)
+        self.assertIn("Earlier matched headline: Earlier company headline",msg)
+        self.assertEqual(keys,[article.key])
+        self.assertEqual(topics[0]["term"],"company")
+        text,_,_,keys,_=briefing(news,"india","morning",NOW,seen=[article.key],detail=True)
+        self.assertNotIn(article.title,text)
+        self.assertEqual(keys,[])

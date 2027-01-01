@@ -69,7 +69,7 @@ class Bridge:
             result = subprocess.run(
                 [binary,"-q","--config","-","--silent","--show-error","--proto","=https",
                  "--max-redirs","0","--connect-timeout","8","--max-time","20",
-                 "--max-filesize","65536","--write-out","\n%{http_code}\n",
+                 "--max-filesize","262144","--write-out","\n%{http_code}\n",
                  self.origin+route],
                 input=("\n".join(config_lines)+"\n").encode("ascii"),
                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=25,check=False)
@@ -90,15 +90,15 @@ class Bridge:
             # only from the exact application-generated rejection text.
             marker="rejected" if payload.strip()==b"FinYups bridge authentication rejected" else None
             raise self.http_error(status,route,marker)
-        if len(payload)>65536:
+        if len(payload)>262144:
             raise BridgeError(f"Cloud bridge response too large on {route}.")
         try:
-            return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read") else None
+            return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read","/bridge/v1/renew","/bridge/v1/alerts","/bridge/v1/filingclaim","/bridge/v1/filingfinish","/bridge/v1/marks") else None
         except (ValueError,UnicodeError):
             raise BridgeError(f"Cloud bridge invalid response on {route}.") from None
 
     def request(self, route, data=None):
-        if route not in ("/bridge/v1/settings","/bridge/v1/briefing","/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read"):
+        if route not in ("/bridge/v1/settings","/bridge/v1/briefing","/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read","/bridge/v1/renew","/bridge/v1/alerts","/bridge/v1/filingclaim","/bridge/v1/filingfinish","/bridge/v1/marks"):
             raise BridgeError("Unknown bridge route.")
         if self.opener is None:
             return self.curl_request(route,data)
@@ -106,9 +106,9 @@ class Bridge:
             req = urllib.request.Request(self.origin+route, data=None if data is None else json.dumps(data).encode(),
                  headers={"X-FinYups-Bridge-Secret": self.secret, "Content-Type": "application/json"})
             with self.opener.open(req, timeout=15) as res:
-                payload = res.read(65537)
-                if len(payload)>65536: raise ValueError("Response too large")
-                return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read") else None
+                payload = res.read(262145)
+                if len(payload)>262144: raise ValueError("Response too large")
+                return json.loads(payload) if data is None or route in ("/bridge/v1/notify","/bridge/v1/evaluate","/bridge/v1/read","/bridge/v1/renew","/bridge/v1/alerts","/bridge/v1/filingclaim","/bridge/v1/filingfinish","/bridge/v1/marks") else None
         except urllib.error.HTTPError as exc:
             marker = exc.headers.get("X-FinYups-Bridge-Result") if exc.headers else None
             raise self.http_error(exc.code,route,marker) from None
@@ -127,7 +127,7 @@ class Bridge:
         data = self.request("/bridge/v1/settings")
         if set(data["chats"]) != {str(x) for x in chats}:
             raise BridgeConfigError("Cloud and GitHub Telegram allowlists differ. Check TELEGRAM_CHAT_IDS on both services.")
-        settings = {x: {"market":None,"paused":False,"watches":[],"holdings":[],"portfolio_focus":True,"income_focus":True} for x in chats}
+        settings = {x: {"market":None,"paused":False,"watches":[],"holdings":[],"portfolio_focus":True,"income_focus":True,"follows":{},"seen":[]} for x in chats}
         for row in data["profiles"]:
             chat = int(row["chat"])
             if chat not in settings or row["market"] not in [None,*MARKETS] or row["paused"] not in (0,1):
@@ -150,6 +150,17 @@ class Bridge:
                     or len(settings[chat]["holdings"])>=20):
                 raise BridgeConfigError("Invalid cloud holding focus.")
             settings[chat]["holdings"].append(listing)
+        for row in data.get("follows",[]):
+            chat,term=int(row["chat"]),row["term"]
+            title=row.get("last_title")
+            if chat not in settings or not isinstance(term,str) or not 1<=len(term)<=80 or len(settings[chat]["follows"])>=20 or (title is not None and (not isinstance(title,str) or len(title)>160)):
+                raise BridgeConfigError("Invalid cloud followed topic.")
+            settings[chat]["follows"][term]=title
+        for row in data.get("seen",[]):
+            chat,key=int(row["chat"]),row["article"]
+            if chat not in settings or not isinstance(key,str) or not re.fullmatch(r"[a-f0-9]{64}",key) or len(settings[chat]["seen"])>=20:
+                raise BridgeConfigError("Invalid cloud news history.")
+            settings[chat]["seen"].append(key)
         return settings
     def snapshot(self, chat, text):
         self.request("/bridge/v1/briefing", {"chat":str(chat),"body":text[:3700]})
@@ -166,8 +177,26 @@ class Bridge:
         if result in ({"state":"none"},{"state":"scored"},{"state":"pending"},{"state":"paused"}):
             return result["state"]
         raise BridgeError("Cloud forecast evaluation result unconfirmed.")
-    def notify(self, chat, text):
-        result=self.request("/bridge/v1/notify", {"chat":str(chat),"body":text[:3700]})
+    def maintenance(self, chat, task):
+        states={"renew":{"none","renewed","pending","paused"},"alerts":{"none","checked","pending","matched","sent","paused"},"marks":{"none","checked","paused"}}
+        if task not in states: raise BridgeError("Unknown maintenance task.")
+        result=self.request("/bridge/v1/"+task, {"chat":str(chat)})
+        if isinstance(result,dict) and result.get("state") in states[task]:return result["state"]
+        raise BridgeError("Cloud maintenance result unconfirmed.")
+    def claim_filing(self, chat):
+        result=self.request("/bridge/v1/filingclaim",{"chat":str(chat)})
+        if result=={"state":"paused"} or result=={"request":None}:return None
+        row=result.get("request") if isinstance(result,dict) else None
+        if not isinstance(row,dict) or not re.fullmatch(r"[A-Z0-9][A-Z0-9.:-]{0,29}@[A-Z0-9][A-Z0-9_-]{0,19}",row.get("listing","")) or not re.fullmatch(r"[A-Za-z0-9.-]{1,30}",row.get("ticker","")) or row.get("venue") not in ("Nasdaq","NYSE") or not isinstance(row.get("claimed_at"),str) or len(row["claimed_at"])>40:
+            raise BridgeError("Invalid filing request.")
+        return row
+    def finish_filing(self,chat,row,state,text):
+        result=self.request("/bridge/v1/filingfinish",{"chat":str(chat),"listing":row["listing"],"claimed_at":row["claimed_at"],"state":state,"text":text[:3500]})
+        if result!={"state":"saved"}:raise BridgeError("Filing report could not be saved.")
+    def notify(self, chat, text, keys=None, topics=None):
+        data={"chat":str(chat),"body":text[:3700]}
+        if keys is not None:data.update(keys=keys,topics=topics or [])
+        result=self.request("/bridge/v1/notify",data)
         if result=={"delivered":True,"paused":False}: return True
         if result=={"delivered":False,"paused":True}: return False
         raise BridgeError("Cloud notification result unconfirmed; check Telegram before retrying.")

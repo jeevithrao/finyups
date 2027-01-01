@@ -248,8 +248,9 @@ def due_slots(now):
         if dt.timedelta(0) <= now - target < dt.timedelta(minutes=90):
             yield f"{now.date().isoformat()}:{label}", label
 
-def render(articles, failed, now, market, label, source_count, watch=(), *, holding_refs=None, holding_count=0, income_keys=(), income_focus=False):
+def render(articles, failed, now, market, label, source_count, watch=(), *, holding_refs=None, holding_count=0, income_keys=(), income_focus=False, topic_notes=None):
     holding_refs=holding_refs or {}
+    topic_notes=topic_notes or {}
     headings = {"morning":"Morning briefing", "evening":"Evening briefing", "weekly":"Weekly review", "manual":"Market briefing", "search":"News search"}
     lines = [f"FinYups | {headings[label]}", f"{now:%Y-%m-%d %H:%M %Z} · Focus: {market.upper()}",
              "General market news" + (" + watchlist focus" if watch else " (no portfolio required)"), ""]
@@ -268,6 +269,8 @@ def render(articles, failed, now, market, label, source_count, watch=(), *, hold
             relevance+=" · Holding ticker match: "+", ".join(holding_refs[a.key][:3])
         if a.key in income_keys:
             relevance+=" · Income topic"
+        if a.key in topic_notes:
+            relevance+=" · "+topic_notes[a.key]+" (keyword linkage only)"
         lines.extend([f"{index}. {a.title}", f"{a.source} · {a.market.upper()} · {local:%d %b %H:%M %Z}", relevance, a.url, ""])
     lines.append(f"Feeds responding: {source_count-len(failed)}/{source_count}.")
     if failed:

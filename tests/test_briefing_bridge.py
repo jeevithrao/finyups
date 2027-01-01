@@ -102,3 +102,20 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(bridge.read_cloud(5,"real"),snapshot)
             request.assert_called_once_with("/bridge/v1/read",{"chat":"5","section":"real"})
             with self.assertRaises(BridgeError):bridge.read_cloud(5,"buy")
+
+    def test_advanced_maintenance_and_verified_filing_claim(self):
+        bridge=Bridge("https://a.b.workers.dev","a"*40)
+        row={"listing":"AAPL@XNGS","ticker":"AAPL","venue":"Nasdaq","claimed_at":"2027-01-01T00:00:00Z"}
+        with patch.object(bridge,"request",return_value={"request":row}):
+            self.assertEqual(bridge.claim_filing(5),row)
+        with patch.object(bridge,"request",return_value={"state":"renewed"}):
+            self.assertEqual(bridge.maintenance(5,"renew"),"renewed")
+            with self.assertRaises(BridgeError):bridge.maintenance(5,"alerts")
+        with patch.object(bridge,"request",return_value={"state":"saved"}) as request:
+            bridge.finish_filing(5,row,"ready","Report")
+            self.assertEqual(request.call_args.args[1]["claimed_at"],row["claimed_at"])
+    def test_seen_payload_only_with_optional_metadata(self):
+        bridge=Bridge("https://a.b.workers.dev","a"*40)
+        with patch.object(bridge,"request",return_value={"delivered":True,"paused":False}) as request:
+            bridge.notify(5,"message",["a"*64],[{"term":"apple","title":"Apple news"}])
+            self.assertEqual(request.call_args.args[1]["keys"],["a"*64])
