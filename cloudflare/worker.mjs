@@ -60,16 +60,32 @@ async function profile(env,chat) {
   const p=await env.DB.prepare("SELECT market,budget,paused FROM profiles WHERE chat=?").bind(chat).first();
   return p||{market:null,budget:900,paused:0};
 }
+function telegramFailure(method,category,status) {
+  // Never log the URL, token, chat, message, API description or raw exception.
+  console.warn("FinYups Telegram "+method+": "+category+(Number.isInteger(status)?" (HTTP "+status+")":""));
+  return Error("Telegram unavailable");
+}
 async function telegramCall(env,method,params,fetcher=fetch) {
-  if(!/^\d+:[A-Za-z0-9_-]+$/.test(env.TELEGRAM_BOT_TOKEN||"")) throw Error("Telegram unavailable");
-  const r=await fetcher("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(params),redirect:"error",signal:AbortSignal.timeout(10000)});
-  const payload=await body(r,65536);
-  if(!r.ok||!payload.ok) throw Error("Telegram unavailable");
+  if(!/^\d+:[A-Za-z0-9_-]+$/.test(env.TELEGRAM_BOT_TOKEN||"")) throw telegramFailure(method,"token format");
+  let r;
+  try {
+    r=await fetcher("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(params),redirect:"error",signal:AbortSignal.timeout(10000)});
+  } catch (error) {
+    throw telegramFailure(method,error?.name==="TimeoutError"||error?.name==="AbortError"?"timeout":"transport failure");
+  }
+  if(!r.ok) throw telegramFailure(method,"API HTTP rejection",r.status);
+  let payload;
+  try { payload=await body(r,65536); }
+  catch { throw telegramFailure(method,"invalid response",r.status); }
+  if(!payload?.ok) throw telegramFailure(method,"API rejection",r.status);
   return payload.result;
+}
+function telegramParams(chat,text) {
+  return {chat_id:chat,text:text.slice(0,3900),link_preview_options:{is_disabled:true}};
 }
 async function telegram(env,chat,text,fetcher=fetch) {
   // A single plain-text message, no parse mode; avoids partial report duplicates.
-  await telegramCall(env,"sendMessage",{chat_id:chat,text:text.slice(0,3900),link_preview_options:{is_disabled:true}},fetcher);
+  await telegramCall(env,"sendMessage",telegramParams(chat,text),fetcher);
 }
 async function marketData(env,endpoint,params,fetcher=fetch) {
   if(!env.TWELVEDATA_API_KEY) throw Error("Market key not configured");
@@ -366,8 +382,11 @@ async function handler(request,env,fetcher=fetch){
     if(update.update_id%50===0)await run(env,"DELETE FROM processed WHERE processed_at < ?",Math.floor(Date.now()/1000)-7*86400);
     let text;
     try{text=await command(env,chat,msg.text,fetcher,url.origin);}catch{text="FinYups could not complete that command. Please try again.";}
-    try{await telegram(env,chat,text,fetcher);}catch{return response("Delivery failed; send command again",502);}
-    return response("OK");
+    // Telegram executes this Bot API method from the authenticated webhook response.
+    // This avoids a second network request and preserves the pre-command deduplication.
+    // The Bot API does not confirm delivery of an inline response; scheduled pushes
+    // still use telegramCall and check its result.
+    return json({method:"sendMessage",...telegramParams(chat,text)});
   }catch{return response("Request unavailable",503);}
 }
 export {handler,parseCommand,allowed,listings,chooseListing,priceRows,report,command,sameSecret};

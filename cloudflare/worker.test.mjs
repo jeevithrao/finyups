@@ -15,14 +15,41 @@ function testEnv(){
 }
 const update=(id,text,chat=123,kind="private",key=secret)=>new Request("https://fixture.workers.dev/telegram",{method:"POST",headers:{"X-Telegram-Bot-Api-Secret-Token":key},body:JSON.stringify({update_id:id,message:{chat:{id:chat,type:kind},text}})});
 test("webhook authentication, private allowlist and duplicate claim",async()=>{
-  const env=testEnv(),sent=[];
-  const f=async(_,init)=>{sent.push(JSON.parse(init.body));return Response.json({ok:true})};
+  const env=testEnv();
+  const f=async()=>{throw Error("Interactive reply must not require outbound Telegram access")};
   assert.equal((await handler(update(1,"/start",123,"private","bad"),env,f)).status,403);
-  await handler(update(1,"/start",456),env,f);
-  await handler(update(1,"/start",123,"group"),env,f);
-  assert.equal(sent.length,0);
-  await handler(update(1,"/start"),env,f);await handler(update(1,"/start"),env,f);
-  assert.equal(sent.length,1);assert.match(sent[0].text,/cloud beta/);
+  assert.equal(await (await handler(update(1,"/start",456),env,f)).text(),"OK");
+  assert.equal(await (await handler(update(1,"/start",123,"group"),env,f)).text(),"OK");
+  const res=await handler(update(1,"/start"),env,f);
+  assert.equal(res.status,200);
+  const reply=await res.json();
+  assert.equal(reply.method,"sendMessage");assert.equal(reply.chat_id,"123");assert.match(reply.text,/cloud beta/);
+  assert.equal(await (await handler(update(1,"/start"),env,f)).text(),"OK");
+});
+test("dashboard pairing uses an authenticated inline reply even without outbound Telegram access",async()=>{
+  const env=testEnv();
+  const f=async()=>{throw Error("No outbound Telegram access")};
+  const res=await handler(update(2,"/dashboard"),env,f);
+  assert.equal(res.status,200);
+  const reply=await res.json();
+  assert.equal(reply.method,"sendMessage");
+  assert.equal(reply.chat_id,"123");
+  assert.match(reply.text,/https:\/\/fixture\.workers\.dev\/app/);
+  assert.match(reply.text,/\b[a-f0-9]{48}\b/);
+  assert.equal(await (await handler(update(2,"/dashboard"),env,f)).text(),"OK");
+});
+test("scheduled Telegram rejection has safe diagnostics and stays unconfirmed",async(t)=>{
+  const env=testEnv();
+  const log=t.mock.method(console,"warn",()=>{});
+  const f=async(url)=>String(url).endsWith("/getChat")
+    ?Response.json({ok:true,result:{type:"private"}})
+    :Response.json({ok:false,description:"private message fixture secret"},{status:401});
+  const response=await handler(new Request("https://fixture.workers.dev/bridge/v1/notify",{
+    method:"POST",headers:{"X-FinYups-Bridge-Secret":bridge},
+    body:JSON.stringify({chat:"123",body:"Private scheduled message"})}),env,f);
+  assert.equal(response.status,502);
+  assert.equal(log.mock.calls.length,1);
+  assert.deepEqual(log.mock.calls[0].arguments,["FinYups Telegram sendMessage: API HTTP rejection (HTTP 401)"]);
 });
 test("D1 preferences persist, bridge protected, snapshot private",async()=>{
   const env=testEnv(),sent=[];
@@ -36,8 +63,8 @@ test("D1 preferences persist, bridge protected, snapshot private",async()=>{
   const snap=(chat)=>new Request(url+"briefing",{method:"POST",headers,body:JSON.stringify({chat,body:"Test cached briefing"})});
   assert.equal((await handler(snap("456"),env,f)).status,400);
   assert.equal((await handler(snap("123"),env,f)).status,200);
-  await handler(update(6,"/brief"),env,f);
-  assert.match(sent.at(-1).text,/Test cached briefing/);
+  const reply=await (await handler(update(6,"/brief"),env,f)).json();
+  assert.match(reply.text,/Test cached briefing/);
 });
 test("exact listing and common-date price comparisons",()=>{
   const rows=listings({data:[{symbol:"AAPL",mic_code:"XNGS",exchange:"NASDAQ",currency:"USD",country:"United States"}]});
@@ -53,8 +80,8 @@ test("exact listing and common-date price comparisons",()=>{
 test("provider errors never expose key",async()=>{
   const env=testEnv(),sent=[];
   const f=async(url,init)=>{if(String(url).includes("twelvedata"))return Response.json({status:"error",message:"fixture key secret"});sent.push(JSON.parse(init.body));return Response.json({ok:true})};
-  await handler(update(1,"/search AAPL"),env,f);
-  assert.match(sent[0].text,/unavailable/);assert.doesNotMatch(sent[0].text,/fixture/);
+  const reply=await (await handler(update(1,"/search AAPL"),env,f)).json();
+  assert.match(reply.text,/unavailable/);assert.doesNotMatch(reply.text,/fixture/);
 });
 
 test("new bridge header, piped-secret whitespace, legacy compatibility and auth markers",async()=>{
